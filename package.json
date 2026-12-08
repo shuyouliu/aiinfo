@@ -1,8 +1,8 @@
 {
   "name": "float-clock",
   "productName": "FloatClock",
-  "version": "1.0.0",
-  "description": "半透明、始终置顶的桌面悬浮时钟",
+  "version": "1.1.0",
+  "description": "悬浮置顶的项目信息底座：多项目切换、点行即复制、全文搜索、导出 txt",
   "main": "electron/main.js",
   "author": "FloatClock",
   "license": "MIT",
@@ -49,9 +49,9 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "悬浮时钟",
+      "shortcutName": "FloatClock 项目信息",
       "artifactName": "FloatClock-Setup-${version}.exe",
-      "uninstallDisplayName": "悬浮时钟 FloatClock"
+      "uninstallDisplayName": "FloatClock 项目信息"
     }
   }
 }

@@ -1,17 +1,77 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN">
 <head>
-  <meta charset="utf-8" />
+  <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'" />
-  <title>悬浮时钟</title>
-  <link rel="stylesheet" href="style.css" />
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>FloatClock</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main class="card" id="card">
-    <div class="time" id="time">00:00:00</div>
-    <div class="date" id="date">2000-01-01 星期一</div>
-  </main>
+  <div class="app" id="app">
+
+    <!-- 折叠态：只留一条 -->
+    <div class="mini" id="mini" hidden>
+      <span class="mini-dot" id="miniDot"></span>
+      <span class="mini-name" id="miniName">项目</span>
+      <span class="mini-count" id="miniCount">0</span>
+      <span class="mini-time" id="miniTime">00:00</span>
+      <button class="mini-btn" id="miniExpand" title="展开">›</button>
+    </div>
+
+    <!-- 展开态 -->
+    <div class="panel" id="panel">
+      <header class="titlebar" id="titlebar">
+        <span class="brand">FloatClock</span>
+        <span class="clock" id="clock">--:--:--</span>
+        <div class="title-actions">
+          <button class="tb-btn" id="btnMenu" title="菜单">☰</button>
+          <button class="tb-btn" id="btnCollapse" title="折叠">—</button>
+        </div>
+      </header>
+
+      <div class="searchbar">
+        <span class="search-icon">⌕</span>
+        <input id="search" type="text" placeholder="搜索条目…" spellcheck="false" autocomplete="off">
+        <button class="scope" id="scopeBtn" data-scope="project" title="切换搜索范围">当前项目</button>
+      </div>
+
+      <div class="body">
+        <aside class="sidebar">
+          <div class="sidebar-head">
+            <span>项目</span>
+            <button class="icon-btn" id="btnNewProject" title="新建项目">＋</button>
+          </div>
+          <div class="project-list" id="projectList"></div>
+        </aside>
+
+        <main class="content">
+          <div class="content-head">
+            <input id="projectName" class="project-name" type="text" spellcheck="false" autocomplete="off">
+            <span class="count" id="count">0 条</span>
+          </div>
+
+          <div class="items" id="items"></div>
+
+          <div class="composer">
+            <textarea id="composer" rows="1" placeholder="粘贴或输入，回车添加"></textarea>
+            <button class="add-btn" id="btnAdd" title="添加">添加</button>
+          </div>
+        </main>
+      </div>
+
+      <footer class="statusbar">
+        <span class="status-text" id="status">就绪</span>
+        <div class="status-actions">
+          <button class="link-btn" id="btnExportProject">导出当前</button>
+          <button class="link-btn" id="btnExportAll">导出全部</button>
+        </div>
+      </footer>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
   <script src="app.js"></script>
 </body>
 </html>
