@@ -966,8 +966,15 @@ void StoreRenamePage(const std::wstring& id, const std::wstring& name)
         g_pageEdit.caret = (int)g_pageEdit.text.size();
         return;
     }
-    g->name = trimmed;
-    StoreSaveAsync();
+    if (trimmed != g->name)
+    {
+        g->name      = trimmed;
+        g->updatedAt = NowMs();
+        if (p) p->updatedAt = g->updatedAt;
+        StoreSaveAsync();
+    }
+    g_pageEdit.text  = g->name;
+    g_pageEdit.caret = (int)g_pageEdit.text.size();
     RepaintNow();
 }
 

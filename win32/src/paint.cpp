@@ -206,8 +206,10 @@ static void LayoutPageTabs(Layout& L)
 // ------------------------------------------------------------------ 布局
 static void LayoutExpand(Layout& L)
 {
-    const float cardW = kCardW;
-    const float cardH = kCardH;
+    // 宽高、左栏宽都可以拖，全部来自配置（默认 540x660 / 134）
+    const float cardW = (float)g_cfg.cardW;
+    const float cardH = (float)g_cfg.cardH;
+    const float sideW = (float)g_cfg.sideW;
 
     L.card = D2D1::RectF(0, 0, cardW, cardH);
 
@@ -230,20 +232,20 @@ static void LayoutExpand(Layout& L)
     const float bodyTop = L.search.bottom + 8;
     const float bodyBottom = cardH - kStatusH;
 
-    L.sidebar = D2D1::RectF(0, bodyTop, kSideW, bodyBottom);
-    L.sidebarHead = D2D1::RectF(0, bodyTop, kSideW, bodyTop + kListHeadH);
-    L.btnNew = D2D1::RectF(kSideW - 28, bodyTop + 2, kSideW - 10, bodyTop + 20);
-    L.list = D2D1::RectF(0, bodyTop + kListHeadH, kSideW, bodyBottom);
+    L.sidebar = D2D1::RectF(0, bodyTop, sideW, bodyBottom);
+    L.sidebarHead = D2D1::RectF(0, bodyTop, sideW, bodyTop + kListHeadH);
+    L.btnNew = D2D1::RectF(sideW - 28, bodyTop + 2, sideW - 10, bodyTop + 20);
+    L.list = D2D1::RectF(0, bodyTop + kListHeadH, sideW, bodyBottom);
 
-    L.contentHead = D2D1::RectF(kSideW, bodyTop, cardW, bodyTop + kHeadH);
+    L.contentHead = D2D1::RectF(sideW, bodyTop, cardW, bodyTop + kHeadH);
     L.lineCount = D2D1::RectF(cardW - 72, bodyTop, cardW - 12, bodyTop + kHeadH);
-    L.nameBox = D2D1::RectF(kSideW + 14, bodyTop, L.lineCount.left - 8, bodyTop + kHeadH);
+    L.nameBox = D2D1::RectF(sideW + 14, bodyTop, L.lineCount.left - 8, bodyTop + kHeadH);
 
     // 页签栏夹在项目名和正文之间
-    L.pageBar = D2D1::RectF(kSideW, bodyTop + kHeadH, cardW, bodyTop + kHeadH + kPageBarH);
+    L.pageBar = D2D1::RectF(sideW, bodyTop + kHeadH, cardW, bodyTop + kHeadH + kPageBarH);
     LayoutPageTabs(L);
 
-    L.editor = D2D1::RectF(kSideW + 1, L.pageBar.bottom + 5, cardW, bodyBottom);
+    L.editor = D2D1::RectF(sideW + 1, L.pageBar.bottom + 5, cardW, bodyBottom);
     L.gutter = D2D1::RectF(L.editor.left, L.editor.top, L.editor.left + kGutterW, L.editor.bottom);
 
     // 右侧留一条细滚动条，文字区宽度让出槽宽 + 间距
@@ -283,8 +285,8 @@ void LayoutCompute()
     Layout& L = g_lay;
     L.mini   = g_cfg.collapsed;
     L.pad    = L.mini ? kPadMini : kPadExpand;
-    L.cardW  = L.mini ? kMiniW : kCardW;
-    L.cardH  = L.mini ? kMiniH : kCardH;
+    L.cardW  = L.mini ? kMiniW : (float)g_cfg.cardW;
+    L.cardH  = L.mini ? kMiniH : (float)g_cfg.cardH;
     L.winW   = (L.cardW + L.pad * 2.0f) * g_s;
     L.winH   = (L.cardH + L.pad * 2.0f) * g_s;
 
@@ -347,9 +349,11 @@ void PaintBackdrop(ID2D1RenderTarget* rt)
 
     if (!g_lay.mini)
     {
-        // 柔和阴影：多层近似高斯
+        // 柔和阴影：多层近似高斯。拖边改尺寸时每一帧都要重画背景层，
+        // 那会儿把层数降到 2 层，松手后自然回到 5 层
         g_br.shadow->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.048f));
-        for (int i = 5; i >= 1; --i)
+        const int layers = g_ui.resizing ? 2 : 5;
+        for (int i = layers; i >= 1; --i)
         {
             float e  = (float)i * 4.2f;
             float oy = (float)i * 1.9f;
@@ -380,9 +384,10 @@ void PaintBackdrop(ID2D1RenderTarget* rt)
     g_br.field->SetColor(ColField());
     FillRoundRect(rt, Shift(g_lay.search, ox, oy), 8.0f, g_br.field);
 
-    // 侧栏右边线
+    // 侧栏右边线（分隔条，左右能拖）
     D2D1_RECT_F sideSep = Shift(
-        D2D1::RectF(kSideW - 1, g_lay.sidebar.top, kSideW, g_lay.sidebar.bottom), ox, oy);
+        D2D1::RectF((float)g_cfg.sideW - 1, g_lay.sidebar.top, (float)g_cfg.sideW,
+                    g_lay.sidebar.bottom), ox, oy);
     rt->FillRectangle(&sideSep, g_br.line);
 
     // 编辑器顶部细线
@@ -400,6 +405,17 @@ void PaintBackdrop(ID2D1RenderTarget* rt)
     D2D1_RECT_F statusSep = Shift(
         D2D1::RectF(0, g_lay.status.top, g_lay.cardW, g_lay.status.top + 1), ox, oy);
     rt->FillRectangle(&statusSep, g_br.line);
+
+    // 右下角：三条递短的斜纹，一个「这里能拖大小」的把手
+    g_br.faint->SetColor(ColFgFaint());
+    for (int i = 0; i < 3; ++i)
+    {
+        float len = 9.0f - (float)i * 2.6f;
+        float y   = g_lay.cardH - 7.0f - (float)i * 3.4f;
+        D2D1_RECT_F tick = Shift(
+            D2D1::RectF(g_lay.cardW - 5.0f - len, y - 1.0f, g_lay.cardW - 5.0f, y), ox, oy);
+        rt->FillRectangle(&tick, g_br.faint);
+    }
 }
 
 static void PaintTitleBar(ID2D1RenderTarget* rt, const std::wstring& clock)
@@ -543,7 +559,7 @@ static void PaintSidebar(ID2D1RenderTarget* rt)
     {
         const Project& p = g_store.projects[i];
         float top = g_lay.list.top + (float)i * kRowH - (float)g_ui.listScroll;
-        D2D1_RECT_F row = Shift(D2D1::RectF(6, top, kSideW - 6, top + kRowH - 2), ox, oy);
+        D2D1_RECT_F row = Shift(D2D1::RectF(6, top, g_lay.sidebar.right - 6, top + kRowH - 2), ox, oy);
 
         bool active = (p.id == g_store.activeId);
         if (active)
@@ -618,25 +634,44 @@ static void PaintSidebar(ID2D1RenderTarget* rt)
     }
 
     rt->PopAxisAlignedClip();
+
+    // 拖分隔条时把它点亮，顺手提示「宽度正在跟着鼠标走」
+    if (g_ui.sideDrag)
+    {
+        g_br.accent->SetColor(ColAccent());
+        D2D1_RECT_F bar = Shift(
+            D2D1::RectF((float)g_cfg.sideW - 1.0f, g_lay.sidebar.top, (float)g_cfg.sideW,
+                        g_lay.sidebar.bottom), ox, oy);
+        rt->FillRectangle(&bar, g_br.accent);
+    }
 }
+
+static int TailFitIndex(const std::wstring& text, int caret, float availW);
 
 static void PaintContentHead(ID2D1RenderTarget* rt)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
     Project* p = ActiveProject();
-    std::wstring name = p ? p->name : L"";
+    bool editing = (g_ui.focus == kFocusName);
+    std::wstring name = editing ? g_nameEdit.text : (p ? p->name : L"");
 
     ID2D1SolidColorBrush* brush = g_br.fg;
     brush->SetColor(ColFg());
-    DrawTextBox(rt, Shift(g_lay.nameBox, ox, oy), name, g_fmt.ui13b, brush,
-                DWRITE_TEXT_ALIGNMENT_LEADING, true);
 
-    // 聚焦时下划线
-    if (g_ui.focus == kFocusName)
+    if (editing)
     {
+        // 改名时画的是正在敲的字（只取光标左边塞得下的那一截），不是存档里的旧名字
+        float availW = (g_lay.nameBox.right - g_lay.nameBox.left) - 2.0f;
         int caret = g_nameEdit.caret;
-        float x = g_lay.nameBox.left;
-        for (int i = 0; i < caret && i < (int)name.size(); ++i) x += CharAdvPublic(name[i]);
+        int from  = TailFitIndex(name, caret, availW);
+        std::wstring show = name.substr((size_t)from, (size_t)(caret - from));
+        if (!show.empty())
+        {
+            DrawTextBox(rt, Shift(g_lay.nameBox, ox, oy), show, g_fmt.ui13b, brush,
+                        DWRITE_TEXT_ALIGNMENT_LEADING, false);
+        }
+
+        float x = g_lay.nameBox.left + TextWidthApprox(show) + 0.5f;
         D2D1_RECT_F cur = Shift(D2D1::RectF(x, g_lay.nameBox.top + 5, x + 1.5f, g_lay.nameBox.bottom - 5), ox, oy);
         g_br.accent->SetColor(ColAccent());
         rt->FillRectangle(&cur, g_br.accent);
@@ -644,6 +679,11 @@ static void PaintContentHead(ID2D1RenderTarget* rt)
         D2D1_RECT_F ul = Shift(D2D1::RectF(g_lay.nameBox.left, g_lay.nameBox.bottom - 2,
                                            g_lay.nameBox.right, g_lay.nameBox.bottom - 1), ox, oy);
         rt->FillRectangle(&ul, g_br.accent);
+    }
+    else
+    {
+        DrawTextBox(rt, Shift(g_lay.nameBox, ox, oy), name, g_fmt.ui13b, brush,
+                    DWRITE_TEXT_ALIGNMENT_LEADING, true);
     }
 
     std::wstring lines = FormatInt((long long)g_doc.lines.size()) + L" 行";

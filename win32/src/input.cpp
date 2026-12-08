@@ -132,6 +132,144 @@ static void SimpleEditDelete(SimpleEdit& edit)
     }
 }
 
+// ------------------------------------------------------------------ 就地改名
+// 名字敲完不一定按回车，点走等于确认；不然改一半的名字会原样丢掉
+void CommitNameEdits()
+{
+    if (g_ui.focus == kFocusPageName)
+    {
+        DocPage* g = ActivePage();
+        if (g) StoreRenamePage(g->id, g_pageEdit.text);
+        g_ui.focus = kFocusNone;
+    }
+    else if (g_ui.focus == kFocusName)
+    {
+        StoreRenameActive(g_nameEdit.text);
+        g_ui.focus = kFocusNone;
+    }
+}
+
+// 这次点击是不是还落在「正在改名的那个框」里
+static bool ClickStaysInEditBox(float x, float y)
+{
+    if (g_ui.focus == kFocusName) return InRect(g_lay.nameBox, x, y);
+    if (g_ui.focus == kFocusPageName)
+    {
+        int tab = UiPageTabAt(x, y);
+        return tab >= 0 && tab < (int)g_lay.pageIds.size() &&
+               g_lay.pageIds[(size_t)tab] == g_store.activePageId;
+    }
+    return false;
+}
+
+// 名字大概多宽（和 paint.cpp 里的 TextWidthApprox 同一套度量）
+static float SimpleWidth(const std::wstring& s)
+{
+    float w = 0.0f;
+    for (wchar_t c : s) w += CharAdvPublic(c);
+    return w;
+}
+
+// 光标按点击位置落，而不是一律跳到末尾
+static void PlaceSimpleCaret(SimpleEdit& edit, float x)
+{
+    int caret = 0;
+    float acc = 0.0f;
+    while (caret < (int)edit.text.size())
+    {
+        float cw = CharAdvPublic(edit.text[(size_t)caret]);
+        if (acc + cw * 0.5f > x) break;
+        acc += cw;
+        ++caret;
+    }
+    edit.caret = caret;
+}
+
+// ------------------------------------------------------------------ 拖边改尺寸
+// 卡片最外一圈算「能拖」，角上给一个更大的判定范围，斜着拖更顺手。
+// 左栏右边线单独当一条分隔条，左右拖改左栏宽度。
+int UiGrabZoneAt(float x, float y)
+{
+    if (g_lay.mini) return kGrabNone;
+
+    const float W = g_lay.cardW;
+    const float H = g_lay.cardH;
+    if (x < 0 || y < 0 || x > W || y > H) return kGrabNone;
+
+    // 分隔条：只算左栏那一段高度，避免和上下边的缩放抢
+    const float sideW = (float)g_cfg.sideW;
+    if (y >= g_lay.sidebar.top && y <= g_lay.sidebar.bottom &&
+        x >= sideW - kSideGrip && x <= sideW + kSideGrip)
+    {
+        return kGrabSide;
+    }
+
+    int zone = kGrabNone;
+    if (x <= kGripEdge)      zone |= kGrabLeft;
+    if (x >= W - kGripEdge)  zone |= kGrabRight;
+    if (y <= kGripEdge)      zone |= kGrabTop;
+    if (y >= H - kGripEdge)  zone |= kGrabBottom;
+
+    if (x <= kGripCorner && y <= kGripCorner)               zone |= kGrabLeft  | kGrabTop;
+    if (x >= W - kGripCorner && y <= kGripCorner)           zone |= kGrabRight | kGrabTop;
+    if (x <= kGripCorner && y >= H - kGripCorner)           zone |= kGrabLeft  | kGrabBottom;
+    if (x >= W - kGripCorner && y >= H - kGripCorner)       zone |= kGrabRight | kGrabBottom;
+    return zone;
+}
+
+// 悬停在可拖的地方就把指针换成双向箭头。拖动过程中锁成按下时的方向，
+// 不然鼠标一挪进正文，指针就跳回普通箭头了
+bool UiGrabCursor(float x, float y)
+{
+    if (g_lay.mini) return false;
+
+    int zone = g_ui.resizing ? g_ui.grabEdge
+             : (g_ui.sideDrag ? kGrabSide : UiGrabZoneAt(x, y));
+    if (zone == kGrabNone) return false;
+    if (zone == kGrabSide)
+    {
+        SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+        return true;
+    }
+
+    switch (zone & (kGrabLeft | kGrabRight | kGrabTop | kGrabBottom))
+    {
+    case kGrabLeft:
+    case kGrabRight:
+        SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+        break;
+    case kGrabTop:
+    case kGrabBottom:
+        SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+        break;
+    case kGrabLeft | kGrabTop:
+    case kGrabRight | kGrabBottom:
+        SetCursor(LoadCursorW(nullptr, IDC_SIZENWSE));
+        break;
+    case kGrabRight | kGrabTop:
+    case kGrabLeft | kGrabBottom:
+        SetCursor(LoadCursorW(nullptr, IDC_SIZENESW));
+        break;
+    default:
+        return false;
+    }
+    return true;
+}
+
+// 按下边界时记住起点：卡片原来多大、窗口原来的位置
+static void StartResize(int zone)
+{
+    g_ui.resizing  = true;
+    g_ui.grabEdge  = zone;
+    g_ui.grabCardW = g_lay.cardW;
+    g_ui.grabCardH = g_lay.cardH;
+    GetCursorPos(&g_ui.dragMouse);
+    RECT rc;
+    GetWindowRect(g_hwnd, &rc);
+    g_ui.dragWin = rc;
+    SetCapture(g_hwnd);
+}
+
 // ------------------------------------------------------------------ 鼠标
 void OnMouseMove(WPARAM wParam, LPARAM lParam)
 {
@@ -153,6 +291,45 @@ void OnMouseMove(WPARAM wParam, LPARAM lParam)
 
     D2D1_POINT_2F p = ToCard((float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam));
     LayoutCompute();
+
+    // 拖边改尺寸：以按下时的宽高为基准算偏移，拖左边/上边时对面那条边钉住不动
+    if (g_ui.resizing)
+    {
+        POINT cur;
+        GetCursorPos(&cur);
+        float dx = (float)(cur.x - g_ui.dragMouse.x) / g_s;
+        float dy = (float)(cur.y - g_ui.dragMouse.y) / g_s;
+
+        float cw = g_ui.grabCardW;
+        float ch = g_ui.grabCardH;
+        if (g_ui.grabEdge & kGrabLeft)   cw = g_ui.grabCardW - dx;
+        if (g_ui.grabEdge & kGrabRight)  cw = g_ui.grabCardW + dx;
+        if (g_ui.grabEdge & kGrabTop)    ch = g_ui.grabCardH - dy;
+        if (g_ui.grabEdge & kGrabBottom) ch = g_ui.grabCardH + dy;
+
+        if (cw < kCardWMin) cw = kCardWMin;
+        if (cw > kCardWMax) cw = kCardWMax;
+        if (ch < kCardHMin) ch = kCardHMin;
+        if (ch > kCardHMax) ch = kCardHMax;
+
+        const float pad2 = g_lay.pad * 2.0f;
+        int nx = g_ui.dragWin.left;
+        int ny = g_ui.dragWin.top;
+        if (g_ui.grabEdge & kGrabLeft)
+            nx = g_ui.dragWin.right - (int)((cw + pad2) * g_s + 0.5f);
+        if (g_ui.grabEdge & kGrabTop)
+            ny = g_ui.dragWin.bottom - (int)((ch + pad2) * g_s + 0.5f);
+
+        LAYOUT_SetCardSize((int)(cw + 0.5f), (int)(ch + 0.5f), nx, ny);
+        return;
+    }
+
+    // 拖分隔条改左栏宽
+    if (g_ui.sideDrag)
+    {
+        LAYOUT_SetSideW((int)(p.x + 0.5f));
+        return;
+    }
 
     // 拖动滚动条
     if (g_ui.scrollDrag)
@@ -218,6 +395,13 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
 
     D2D1_POINT_2F p = ToCard((float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam));
     bool shift = (wParam & MK_SHIFT) != 0;
+
+    // 还在改名时点别处 = 确认改名（点在同一个框里就继续改）
+    if ((g_ui.focus == kFocusName || g_ui.focus == kFocusPageName) &&
+        !ClickStaysInEditBox(p.x, p.y))
+    {
+        CommitNameEdits();
+    }
 
     int btn = UiButtonAt(p.x, p.y);
     if (btn != kBtnNone)
@@ -297,11 +481,19 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
     // 项目名
     if (InRect(g_lay.nameBox, p.x, p.y))
     {
+        if (g_ui.focus != kFocusName)
+        {
+            Project* proj = ActiveProject();
+            g_nameEdit.text   = proj ? proj->name : L"";
+            g_nameEdit.active = true;
+        }
+        // 名字装得下就按点击位置落光标，装不下（显示的是尾部）就贴到末尾
+        float availW = (g_lay.nameBox.right - g_lay.nameBox.left) - 2.0f;
+        if (SimpleWidth(g_nameEdit.text) <= availW)
+            PlaceSimpleCaret(g_nameEdit, p.x - g_lay.nameBox.left);
+        else
+            g_nameEdit.caret = (int)g_nameEdit.text.size();
         g_ui.focus = kFocusName;
-        Project* proj = ActiveProject();
-        g_nameEdit.text  = proj ? proj->name : L"";
-        g_nameEdit.caret = (int)g_nameEdit.text.size();
-        g_nameEdit.active = true;
         RepaintNow();
         return;
     }
@@ -317,6 +509,22 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
     {
         g_ui.focus = kFocusEditor;
         StoreSelectPage(g_lay.pageIds[(size_t)tab]);
+        return;
+    }
+
+    // 可拖的边界和分隔条：排在列表/正文之前，拖边时不会顺手选中一行文字
+    int grab = UiGrabZoneAt(p.x, p.y);
+    if (grab == kGrabSide)
+    {
+        g_ui.sideDrag = true;
+        SetCapture(g_hwnd);
+        RepaintNow();
+        return;
+    }
+    // 滑块本身比右边缘更值得点；滚动条的空白槽让给缩放，不然正文高度上拖不到右边
+    if (grab != kGrabNone && ScrollHit(p.x, p.y, nullptr) != 1)
+    {
+        StartResize(grab);
         return;
     }
 
@@ -381,6 +589,14 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
 
 void OnLButtonUp(WPARAM, LPARAM)
 {
+    if (g_ui.resizing || g_ui.sideDrag)
+    {
+        g_ui.resizing = false;
+        g_ui.sideDrag = false;
+        ReleaseCapture();
+        SaveConfigNow();     // 松手才落盘，拖动过程中别每帧写 ini
+        RepaintNow();
+    }
     if (g_ui.dragging)
     {
         g_ui.dragging = false;
@@ -409,6 +625,9 @@ void OnLButtonDblClk(WPARAM wParam, LPARAM lParam)
     LayoutCompute();
     D2D1_POINT_2F p = ToCard((float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam));
     if (g_lay.mini) { StartWindowDrag(); return; }
+
+    // 双击别处前先把正在改的名字收下
+    if (g_ui.focus == kFocusName || g_ui.focus == kFocusPageName) CommitNameEdits();
 
     // 双击页签 → 就地改名
     int tab = UiPageTabAt(p.x, p.y);
@@ -464,6 +683,9 @@ void OnRButtonUp(WPARAM, LPARAM lParam)
 {
     LayoutCompute();
     D2D1_POINT_2F p = ToCard((float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam));
+
+    // 右键菜单也算「离开改名框」，先把名字收下
+    if (g_ui.focus == kFocusName || g_ui.focus == kFocusPageName) CommitNameEdits();
 
     if (!g_lay.mini)
     {
@@ -556,6 +778,7 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
     // 全局：Ctrl+F 聚焦搜索
     if (ctrl && (wParam == 'F' || wParam == 'f'))
     {
+        if (g_ui.focus == kFocusName || g_ui.focus == kFocusPageName) CommitNameEdits();
         g_ui.focus = kFocusSearch;
         g_search.edit.active = true;
         g_search.edit.caret  = (int)g_search.edit.text.size();

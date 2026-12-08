@@ -1,6 +1,7 @@
 // FloatClock - 修改历史
 // 记录策略：内容变了先挂起，到下一个整分钟才真正落一条，所以每分钟最多一条；
-// 与上一条完全相同则跳过。历史文件按「项目_页」分成 history\<项目id>_<页id>.jsonl，
+// 内容和上一条完全相同（拿去和文件末尾那条比，重启后也算）就什么都不写。
+// 历史文件按「项目_页」分成 history\<项目id>_<页id>.jsonl，
 // 一行一条 {"t":毫秒时间戳,"text":"全文"}，只追加不重写，全部保留。
 #include "common.h"
 #include <shellapi.h>
@@ -23,12 +24,47 @@ static std::wstring HistFileOf(const std::wstring& projectId, const std::wstring
 void HistoryInit()
 {
     HistoryDir();
-    g_histDirty = false;
+    g_histDirty      = false;
+    g_histLastKey.clear();
+    g_histLastText.clear();
+    g_histLastMinute = 0;
 }
 
 void HistoryTouch()
 {
     g_histDirty = true;
+}
+
+// 历史文件末尾那一条（用来判断「有没有变」）。只在内存里没有基线时读一次
+static bool LastEntry(const std::wstring& projectId, const std::wstring& pageId,
+                      long long* t, std::wstring* text)
+{
+    std::wstring raw;
+    if (!FileReadText(HistFileOf(projectId, pageId), &raw)) return false;
+
+    // 从后往前找最后一条能解析出来的整行
+    size_t end = raw.size();
+    while (end > 0)
+    {
+        size_t nl    = raw.rfind(L'\n', end - 1);
+        size_t start = (nl == std::wstring::npos) ? 0 : nl + 1;
+        std::wstring line = raw.substr(start, end - start);
+        if (!TrimStr(line).empty())
+        {
+            JsonValue v;
+            if (JsonParse(line, &v) && v.type == JsonValue::Obj)
+            {
+                const JsonValue* tv = v.Get(L"t");
+                const JsonValue* xv = v.Get(L"text");
+                if (t)    *t    = (tv && tv->type == JsonValue::Num) ? (long long)tv->num : 0;
+                if (text) *text = (xv && xv->type == JsonValue::Str) ? xv->str : std::wstring();
+                return true;
+            }
+        }
+        if (start == 0) break;
+        end = start - 1;
+    }
+    return false;
 }
 
 static void WriteEntry(const std::wstring& projectId, const std::wstring& pageId,
@@ -47,17 +83,41 @@ void HistoryCapture(bool force)
 
     std::wstring key  = p->id + L"|" + g->id;
     std::wstring text = g->text;
-    bool samePage = (key == g_histLastKey);
 
-    if (samePage && text == g_histLastText)
+    // 内存里还没有这个「项目|页」的基线（刚启动、刚换数据目录）就去文件末尾捞一条，
+    // 免得重启后又把同一份内容记一遍
+    bool haveBaseline = (g_histLastKey == key);
+    if (!haveBaseline)
+    {
+        long long    lastT = 0;
+        std::wstring lastText;
+        if (LastEntry(p->id, g->id, &lastT, &lastText))
+        {
+            g_histLastKey    = key;
+            g_histLastText   = lastText;
+            g_histLastMinute = lastT / 60000;
+            haveBaseline     = true;
+        }
+    }
+
+    // 和上一条一模一样：不记
+    if (haveBaseline && text == g_histLastText)
     {
         g_histDirty = false;
         return;
     }
-    if (!force && samePage)
+    // 一次都没改过（比如只是打开看看、换了个页），历史里没什么可加的
+    if (!g_histDirty) return;
+    // 空白页第一次出现，也没必要留一条空的
+    if (!haveBaseline && text.empty())
     {
-        long long minute = NowMs() / 60000;
-        if (minute <= g_histLastMinute) return;   // 同一分钟只留一条
+        g_histDirty = false;
+        return;
+    }
+    // 同一分钟只留一条；force（切页/切项目/退出）绕过这条，但「没变化」照样不记
+    if (!force && haveBaseline)
+    {
+        if (NowMs() / 60000 <= g_histLastMinute) return;
     }
 
     WriteEntry(p->id, g->id, text);
@@ -413,6 +473,7 @@ static LRESULT CALLBACK HistProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                     DocSetText(g_histList[(size_t)g_histSel].text);
                     StoreSyncActiveText();
                     StoreSaveNow();
+                    HistoryTouch();          // 恢复也是一次改动，得留档
                     HistoryCapture(true);
                     RepaintNow();
                     UiSetToast(L"已恢复到 " + when);

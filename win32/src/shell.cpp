@@ -15,6 +15,7 @@ enum : UINT {
     IDM_EXPORT_ONE = 2040,
     IDM_EXPORT_ALL = 2041,
     IDM_RESET      = 2050,
+    IDM_RESIZE_RESET = 2051,
     IDM_AUTOSTART  = 2060,
     IDM_HISTORY       = 2070,
     IDM_HISTORY_CLEAR = 2071,
@@ -174,6 +175,9 @@ void LoadConfigNow()
     g_cfg.autoStart    = IniInt(L"AutoStart", 0);
     g_cfg.x            = IniInt(L"X", INT_MIN);
     g_cfg.y            = IniInt(L"Y", INT_MIN);
+    g_cfg.cardW        = IniInt(L"CardW", (int)kCardW);
+    g_cfg.cardH        = IniInt(L"CardH", (int)kCardH);
+    g_cfg.sideW        = IniInt(L"SideW", (int)kSideW);
 
     if (fresh)
     {
@@ -184,6 +188,15 @@ void LoadConfigNow()
     if (g_cfg.opacity < 25) g_cfg.opacity = 25;
     if (g_cfg.opacity > 100) g_cfg.opacity = 100;
     if (g_cfg.theme != 1) g_cfg.theme = 0;
+
+    // ini 被人手改坏了也别把窗口弄成一条缝
+    if (g_cfg.cardW < (int)kCardWMin) g_cfg.cardW = (int)kCardWMin;
+    if (g_cfg.cardW > (int)kCardWMax) g_cfg.cardW = (int)kCardWMax;
+    if (g_cfg.cardH < (int)kCardHMin) g_cfg.cardH = (int)kCardHMin;
+    if (g_cfg.cardH > (int)kCardHMax) g_cfg.cardH = (int)kCardHMax;
+    if (g_cfg.sideW < (int)kSideWMin) g_cfg.sideW = (int)kSideWMin;
+    if (g_cfg.sideW > g_cfg.cardW - (int)kContentMinW)
+        g_cfg.sideW = g_cfg.cardW - (int)kContentMinW;
 }
 
 void SaveConfigNow()
@@ -196,6 +209,9 @@ void SaveConfigNow()
     IniSet(L"AutoStart", g_cfg.autoStart);
     IniSet(L"X", g_cfg.x);
     IniSet(L"Y", g_cfg.y);
+    IniSet(L"CardW", g_cfg.cardW);
+    IniSet(L"CardH", g_cfg.cardH);
+    IniSet(L"SideW", g_cfg.sideW);
 }
 
 // ------------------------------------------------------------------ 自启
@@ -318,6 +334,40 @@ void LAYOUT_ApplyToWindow(bool reposition)
     RepaintNow();
 }
 
+// 改窗口大小：宽高（DIP）+ 左上角（物理像素）。拖左边/上边时调用方自己算好新坐标，
+// 这样对面那条边在原地不动
+void LAYOUT_SetCardSize(int cardW, int cardH, int winX, int winY)
+{
+    if (cardW < (int)kCardWMin) cardW = (int)kCardWMin;
+    if (cardW > (int)kCardWMax) cardW = (int)kCardWMax;
+    if (cardH < (int)kCardHMin) cardH = (int)kCardHMin;
+    if (cardH > (int)kCardHMax) cardH = (int)kCardHMax;
+
+    g_cfg.cardW = cardW;
+    g_cfg.cardH = cardH;
+    if (g_cfg.sideW > g_cfg.cardW - (int)kContentMinW)
+        g_cfg.sideW = g_cfg.cardW - (int)kContentMinW;
+
+    LayoutCompute();
+    SetWindowPos(g_hwnd, nullptr, winX, winY, (int)g_lay.winW, (int)g_lay.winH,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    g_cfg.x = winX;
+    g_cfg.y = winY;
+    RepaintAsync();
+}
+
+// 只改左栏宽：窗口尺寸不变，正文重新折行
+void LAYOUT_SetSideW(int sideW)
+{
+    if (sideW < (int)kSideWMin) sideW = (int)kSideWMin;
+    if (sideW > g_cfg.cardW - (int)kContentMinW) sideW = g_cfg.cardW - (int)kContentMinW;
+    if (sideW == g_cfg.sideW) return;
+
+    g_cfg.sideW = sideW;
+    LayoutCompute();
+    RepaintAsync();
+}
+
 void ToggleCollapsed(bool collapsed)
 {
     if (g_cfg.collapsed == collapsed) return;
@@ -425,6 +475,7 @@ void ShowWindowMenu()
     AppendMenuW(menu, MF_STRING, IDM_EXPORT_ALL, L"导出全部项目");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_RESET, L"回到右上角");
+    AppendMenuW(menu, MF_STRING, IDM_RESIZE_RESET, L"恢复默认尺寸");
     AppendMenuW(menu, MF_STRING | (IsAutoStart() ? MF_CHECKED : 0), IDM_AUTOSTART, L"开机自动启动");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, IDM_EXIT, L"退出");
@@ -511,6 +562,17 @@ void ShowWindowMenu()
         g_cfg.y = y;
         SetWindowPos(g_hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         SaveConfigNow();
+        break;
+    }
+    case IDM_RESIZE_RESET:
+    {
+        // 位置不动，只把卡片和左栏还原成出厂尺寸
+        RECT rc;
+        GetWindowRect(g_hwnd, &rc);
+        g_cfg.sideW = (int)kSideW;
+        LAYOUT_SetCardSize((int)kCardW, (int)kCardH, rc.left, rc.top);
+        SaveConfigNow();
+        UiSetToast(L"尺寸已恢复默认");
         break;
     }
     case IDM_AUTOSTART:

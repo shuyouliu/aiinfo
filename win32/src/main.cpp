@@ -60,6 +60,7 @@ static unsigned long long BackdropSignature()
     mix((unsigned long long)(unsigned)g_lay.mini);
     mix((unsigned long long)(unsigned)g_dibW);
     mix((unsigned long long)(unsigned)g_dibH);
+    mix((unsigned long long)(unsigned)g_cfg.sideW);   // 拖分隔条只改这个，窗口尺寸不变
     return sig;
 }
 
@@ -411,6 +412,19 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return HTTRANSPARENT;
     }
 
+    case WM_SETCURSOR:
+        // 停在卡片的边/角或左栏分隔条上时换双向箭头，其余交给系统画普通箭头
+        if (LOWORD(lParam) == HTCLIENT)
+        {
+            POINT pt;
+            GetCursorPos(&pt);
+            ScreenToClient(hwnd, &pt);
+            LayoutCompute();
+            D2D1_POINT_2F c = ToCard((float)pt.x, (float)pt.y);
+            if (UiGrabCursor(c.x, c.y)) return TRUE;
+        }
+        break;
+
     case WM_MOUSEMOVE:
         if (!g_trackingMouse)
         {
@@ -481,6 +495,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_IME_ENDCOMPOSITION:
         OnImeEndComposition();
         return 0;
+
+    case WM_ACTIVATE:
+        // 切到别的窗口也算离开改名框
+        if (LOWORD(wParam) == WA_INACTIVE) CommitNameEdits();
+        break;
 
     case WM_TIMER:
         if (wParam == 1)

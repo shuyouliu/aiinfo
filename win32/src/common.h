@@ -26,8 +26,19 @@ constexpr float kRadiusMini = 14.0f;
 constexpr float kTitleH     = 38.0f;
 constexpr float kSearchPad  = 8.0f;
 constexpr float kSearchH    = 30.0f;
-constexpr float kSideW      = 134.0f;
+constexpr float kSideW      = 134.0f;   // 侧栏默认宽（真实宽度存在 Config.sideW）
 constexpr float kStatusH    = 30.0f;
+
+// 拖边改尺寸的上下限（DIP）。卡片宽高和侧栏宽都可以拖，这里夹住别拖没了
+constexpr float kCardWMin   = 420.0f;
+constexpr float kCardWMax   = 1400.0f;
+constexpr float kCardHMin   = 380.0f;
+constexpr float kCardHMax   = 1600.0f;
+constexpr float kSideWMin   = 96.0f;
+constexpr float kContentMinW = 300.0f;  // 正文至少留这么宽，侧栏不能一直撑
+constexpr float kGripEdge   = 5.0f;     // 卡片边缘多厚算「可以拖」
+constexpr float kGripCorner = 14.0f;    // 角的判定范围（比边优先）
+constexpr float kSideGrip   = 4.0f;     // 分隔条两侧各几 DIP 能抓
 constexpr float kRowH       = 28.0f;
 constexpr float kHeadH      = 24.0f;
 constexpr float kListHeadH  = 22.0f;
@@ -73,6 +84,9 @@ struct Config {
     int  autoStart    = 0;
     int  x            = INT_MIN;
     int  y            = INT_MIN;
+    int  cardW        = (int)kCardW;     // 展开态卡片宽（拖边改）
+    int  cardH        = (int)kCardH;
+    int  sideW        = (int)kSideW;     // 左栏宽（拖分隔条改）
     std::wstring dataDir;               // 运行期解析出的数据目录，不写进 ini
 };
 
@@ -159,6 +173,16 @@ struct SearchState {
 // ------------------------------------------------------------------ 界面状态
 enum FocusKind { kFocusNone = 0, kFocusSearch, kFocusName, kFocusEditor, kFocusPageName };
 
+// 能拖的地方：四条边、四个角（角的返回值是两条边相或）、侧栏分隔条
+enum GrabKind {
+    kGrabNone   = 0,
+    kGrabLeft   = 1,
+    kGrabRight  = 2,
+    kGrabTop    = 4,
+    kGrabBottom = 8,
+    kGrabSide   = 16
+};
+
 enum ButtonId {
     kBtnNone = 0,
     kBtnMenu, kBtnCollapse, kBtnExpand,
@@ -180,6 +204,13 @@ struct UiState {
     POINT     dragMouse  = { 0, 0 };
     RECT      dragWin    = { 0, 0, 0, 0 };
     bool      dragMoved  = false;
+
+    // 拖边改尺寸 / 拖分隔条改左栏宽
+    bool      resizing   = false;
+    int       grabEdge   = kGrabNone;
+    float     grabCardW  = 0.0f;        // 按下时的卡片宽高（DIP），拖动时以它为基准
+    float     grabCardH  = 0.0f;
+    bool      sideDrag   = false;
 
     std::wstring toast;
     DWORD        toastUntil = 0;
@@ -279,6 +310,9 @@ void         StoreAddPage();
 void         StoreDeletePage(const std::wstring& id);
 void         StoreRenamePage(const std::wstring& id, const std::wstring& name);
 void         StoreMovePage(const std::wstring& id, int dir);
+
+// 就地改名（input.cpp）：没按回车就点了别处时，先把名字提交掉
+void         CommitNameEdits();
 
 // 数据目录：默认 <exe 目录>\data，可用 datadir.txt 改到任意位置
 std::wstring StoreDir();
@@ -441,6 +475,8 @@ D2D1_POINT_2F ToCard(float px, float py);
 
 void   LayoutCompute();
 void   LAYOUT_ApplyToWindow(bool reposition);
+void   LAYOUT_SetCardSize(int cardW, int cardH, int winX, int winY);  // 改窗口大小（左上角给物理像素）
+void   LAYOUT_SetSideW(int sideW);                                     // 只改左栏宽，窗口尺寸不变
 void   Paint();
 void   InvalidateAll();
 void   RepaintNow();
@@ -450,6 +486,8 @@ void   RepaintAsync();   // 合并到队列尾部，连续滚轮只画一帧
 int    UiProjectRowAt(float x, float y, int* index);
 int    UiButtonAt(float x, float y);
 int    UiPageTabAt(float x, float y);       // 页签索引，命中「+」返回 -2，都不中 -1
+int    UiGrabZoneAt(float x, float y);      // 可拖边界：GrabKind（卡片的边/角或分隔条）
+bool   UiGrabCursor(float x, float y);      // 按当前悬停位置换鼠标形状，换过返回 true
 void   UiSetToast(const std::wstring& text);
 void   UiSetStatus(const std::wstring& text);
 void   UiSearchRun();
