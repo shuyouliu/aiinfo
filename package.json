@@ -1,0 +1,57 @@
+{
+  "name": "float-clock",
+  "productName": "FloatClock",
+  "version": "1.0.0",
+  "description": "半透明、始终置顶的桌面悬浮时钟",
+  "main": "electron/main.js",
+  "author": "FloatClock",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.floatclock.desktop",
+    "productName": "FloatClock",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "assets/**/*"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "FloatClock-Portable-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "悬浮时钟",
+      "artifactName": "FloatClock-Setup-${version}.exe",
+      "uninstallDisplayName": "悬浮时钟 FloatClock"
+    }
+  }
+}
