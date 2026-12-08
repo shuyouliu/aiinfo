@@ -1,9 +1,13 @@
 'use strict';
 
 /* ============================================================
-   渲染层：项目信息面板
-   数据全部通过 window.api 与主进程交互，本地无持久化逻辑
+   渲染层：记事本式项目信息面板
+   编辑区用 CodeMirror 6（bundle 见 vendor/codemirror.bundle.js）
+   数据全部交由主进程落盘，这里只维护内存态
    ============================================================ */
+
+// bundle 由 tools/cm-entry.js 经 esbuild 打成 IIFE，全局名 CM6（不能叫 CM，会和这里的常量重名）
+const CM = window.CM6;
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,14 +24,14 @@ const els = {
   btnMenu: $('btnMenu'),
   btnCollapse: $('btnCollapse'),
   search: $('search'),
+  searchCount: $('searchCount'),
   scopeBtn: $('scopeBtn'),
   projectList: $('projectList'),
   projectName: $('projectName'),
   count: $('count'),
-  items: $('items'),
-  composer: $('composer'),
-  btnAdd: $('btnAdd'),
+  editorWrap: $('editorWrap'),
   btnNewProject: $('btnNewProject'),
+  btnCopyAll: $('btnCopyAll'),
   btnExportProject: $('btnExportProject'),
   btnExportAll: $('btnExportAll'),
   status: $('status'),
@@ -35,81 +39,32 @@ const els = {
 };
 
 let store = { projects: [], activeProjectId: null };
-let appState = { theme: 'dark', opacity: 0.82, collapsed: false };
+let appState = { theme: 'dark', opacity: 0.92, collapsed: false };
+let view = null;
+
 let searchText = '';
 let searchScope = 'project';
-let editingId = null;
-let pendingClick = null;
+let searchMatches = [];
+let searchIndex = -1;
+
+let saveTimer = null;
 let toastTimer = null;
 let statusTimer = null;
 let lastClock = '';
+let suppressChange = false;
 
 // ------------------------------------------------------------------ 工具
 function uid(prefix) {
   return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
-function detectKind(text) {
-  const t = text.trim();
-  if (!t) {
-    return 'plain';
-  }
-  // 启动参数、长选项优先判断，避免值里的链接盖过它
-  if (t.startsWith('-D') || t.startsWith('--')) {
-    return 'param';
-  }
-  // 常见的「原型：http://…」混合行也算链接
-  if (/https?:\/\//i.test(t) || /^www\./i.test(t)) {
-    return 'url';
-  }
-  if (/^(\d{1,3}\.){3}\d{1,3}(:\d{1,5})?$/.test(t)) {
-    return 'ip';
-  }
-  if (t.startsWith('/') || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith('~/')) {
-    return 'path';
-  }
-  if (/^\d+$/.test(t)) {
-    return 'number';
-  }
-  if (!t.includes('://') && !/\s/.test(t) && /^[\w.\-@]+\/[\w.\-@#!$%^&*]+$/.test(t)) {
-    return 'account';
-  }
-  return 'plain';
-}
-
 function activeProject() {
   return store.projects.find((p) => p.id === store.activeProjectId) || null;
 }
 
-function findItem(id) {
-  for (const project of store.projects) {
-    const item = project.items.find((it) => it.id === id);
-    if (item) {
-      return { project: project, item: item };
-    }
-  }
-  return null;
-}
-
-function persist() {
-  window.api.storeSave(store);
-  setStatus('已保存');
-}
-
-function setStatus(text) {
-  if (!text) {
-    const project = activeProject();
-    els.status.textContent = project ? project.items.length + ' 条' : '就绪';
-    return;
-  }
-  els.status.textContent = text;
-  if (statusTimer) {
-    clearTimeout(statusTimer);
-  }
-  statusTimer = setTimeout(() => {
-    const project = activeProject();
-    els.status.textContent = project ? project.items.length + ' 条' : '就绪';
-  }, 1600);
+function currentText() {
+  const project = activeProject();
+  return project ? project.text || '' : '';
 }
 
 function toast(text) {
@@ -121,34 +76,488 @@ function toast(text) {
   toastTimer = setTimeout(() => els.toast.classList.remove('show'), 1300);
 }
 
-function textWithHit(text, keyword) {
-  const frag = document.createDocumentFragment();
-  if (!keyword) {
-    frag.appendChild(document.createTextNode(text));
-    return frag;
+function setStatus(text) {
+  if (text) {
+    els.status.textContent = text;
+    if (statusTimer) {
+      clearTimeout(statusTimer);
+    }
+    statusTimer = setTimeout(() => {
+      statusTimer = null;
+      updateHead();
+    }, 1600);
+    return;
+  }
+  updateHead();
+}
+
+function copyText(text, message) {
+  if (!text) {
+    return;
+  }
+  window.api.copy(text);
+  toast(message || '已复制');
+}
+
+// ------------------------------------------------------------------ 着色
+// 链接 / 启动参数 / 路径 / 账号密码，四类淡色区分，不喧宾夺主
+function buildColorDecorations(state, ranges) {
+  const items = [];
+  const doc = state.doc;
+
+  const push = (from, to, cls) => {
+    if (to > from) {
+      items.push({ from: from, to: to, cls: cls });
+    }
+  };
+
+  for (const range of ranges) {
+    const firstLine = doc.lineAt(range.from).number;
+    const lastLine = doc.lineAt(range.to).number;
+    for (let number = firstLine; number <= lastLine; number++) {
+      const line = doc.line(number);
+      const text = line.text;
+      if (!text) {
+        continue;
+      }
+      const base = line.from;
+
+      const linkRe = /https?:\/\/[^\s"'<>，。、）)】\]]+/gi;
+      let match;
+      while ((match = linkRe.exec(text)) !== null) {
+        push(base + match.index, base + match.index + match[0].length, 't-link');
+      }
+
+      if (/^\s*--?[A-Za-z]/.test(text)) {
+        const start = text.length - text.trimStart().length;
+        push(base + start, base + text.trimEnd().length, 't-param');
+      }
+
+      const pathRe = /(?:^|\s)(\/[^\s]+|[A-Za-z]:\\[^\s]+)/g;
+      while ((match = pathRe.exec(text)) !== null) {
+        const offset = match.index + (match[0].length - match[1].length);
+        push(base + offset, base + offset + match[1].length, 't-path');
+      }
+
+      const accountRe = /[\w.\-]{2,}\/[\w.\-@#$%^&*!]{2,}/g;
+      while ((match = accountRe.exec(text)) !== null) {
+        if (match[0].includes('://')) {
+          continue;
+        }
+        push(base + match.index, base + match.index + match[0].length, 't-acct');
+      }
+    }
+  }
+
+  items.sort((a, b) => a.from - b.from || a.to - b.to);
+
+  const builder = new CM.RangeSetBuilder();
+  let lastTo = -1;
+  for (const item of items) {
+    if (item.from < lastTo) {
+      continue;
+    }
+    builder.add(item.from, item.to, CM.Decoration.mark({ class: item.cls }));
+    lastTo = item.to;
+  }
+  return builder.finish();
+}
+
+const colorPlugin = CM.ViewPlugin.fromClass(class {
+  constructor(editorView) {
+    this.decorations = buildColorDecorations(editorView.state, editorView.visibleRanges);
+  }
+
+  update(update) {
+    if (update.docChanged || update.viewportChanged) {
+      this.decorations = buildColorDecorations(update.view.state, update.view.visibleRanges);
+    }
+  }
+}, {
+  decorations: (plugin) => plugin.decorations
+});
+
+// ------------------------------------------------------------------ 查找高亮
+const setSearchEffect = CM.StateEffect.define();
+
+const searchField = CM.StateField.define({
+  create() {
+    return CM.Decoration.none;
+  },
+  update(decorations, tr) {
+    decorations = decorations.map(tr.changes);
+    for (const effect of tr.effects) {
+      if (effect.is(setSearchEffect)) {
+        decorations = effect.value;
+      }
+    }
+    return decorations;
+  },
+  provide: (field) => CM.EditorView.decorations.from(field)
+});
+
+function searchDecorations(matches, current) {
+  const builder = new CM.RangeSetBuilder();
+  for (let i = 0; i < matches.length; i++) {
+    const match = matches[i];
+    builder.add(match.from, match.to, CM.Decoration.mark({
+      class: i === current ? 'cm-hit cm-hit-current' : 'cm-hit'
+    }));
+  }
+  return builder.finish();
+}
+
+function matchCountOf(text, needle) {
+  if (!text || !needle) {
+    return 0;
   }
   const lower = text.toLowerCase();
-  let index = 0;
-  while (index < text.length) {
-    const pos = lower.indexOf(keyword, index);
-    if (pos < 0) {
-      frag.appendChild(document.createTextNode(text.slice(index)));
+  let count = 0;
+  let position = 0;
+  while (position <= lower.length) {
+    const index = lower.indexOf(needle, position);
+    if (index < 0) {
       break;
     }
-    if (pos > index) {
-      frag.appendChild(document.createTextNode(text.slice(index, pos)));
-    }
-    const mark = document.createElement('span');
-    mark.className = 'hit';
-    mark.textContent = text.slice(pos, pos + keyword.length);
-    frag.appendChild(mark);
-    index = pos + keyword.length;
+    count++;
+    position = index + Math.max(1, needle.length);
   }
-  return frag;
+  return count;
+}
+
+function collectMatches(query) {
+  const doc = view.state.doc.toString();
+  const lower = doc.toLowerCase();
+  const needle = query.toLowerCase();
+  const matches = [];
+  if (!needle) {
+    return matches;
+  }
+  let position = 0;
+  while (position <= lower.length) {
+    const index = lower.indexOf(needle, position);
+    if (index < 0) {
+      break;
+    }
+    matches.push({ from: index, to: index + query.length });
+    position = index + Math.max(1, query.length);
+  }
+  return matches;
+}
+
+function runSearch() {
+  if (!view) {
+    return;
+  }
+  const query = searchText.trim();
+  searchMatches = query ? collectMatches(query) : [];
+  searchIndex = -1;
+  view.dispatch({ effects: setSearchEffect.of(searchDecorations(searchMatches, searchIndex)) });
+  updateSearchCount();
+  if (searchScope === 'all') {
+    renderProjects();
+  }
+}
+
+function gotoMatch(index) {
+  if (!view || !searchMatches.length) {
+    return;
+  }
+  const count = searchMatches.length;
+  const real = ((index % count) + count) % count;
+  searchIndex = real;
+  const match = searchMatches[real];
+  view.dispatch({
+    selection: { anchor: match.from, head: match.to },
+    effects: [
+      setSearchEffect.of(searchDecorations(searchMatches, real)),
+      CM.EditorView.scrollIntoView(match.from, { y: 'center' })
+    ]
+  });
+  updateSearchCount();
+}
+
+function stepMatch(direction) {
+  if (!searchMatches.length) {
+    runSearch();
+    return;
+  }
+  gotoMatch(searchIndex < 0 ? 0 : searchIndex + direction);
+}
+
+function updateSearchCount() {
+  if (!searchText.trim()) {
+    els.searchCount.hidden = true;
+    els.searchCount.textContent = '';
+    return;
+  }
+  els.searchCount.hidden = false;
+  if (!searchMatches.length) {
+    els.searchCount.textContent = '0';
+    return;
+  }
+  // 还没翻到具体某一条时只报总数，翻过之后显示「第几条/总数」
+  els.searchCount.textContent = searchIndex >= 0
+    ? (searchIndex + 1) + '/' + searchMatches.length
+    : searchMatches.length + ' 处';
+}
+
+function clearSearch(focusEditor) {
+  searchText = '';
+  els.search.value = '';
+  searchMatches = [];
+  searchIndex = -1;
+  if (view) {
+    view.dispatch({ effects: setSearchEffect.of(CM.Decoration.none) });
+  }
+  updateSearchCount();
+  if (searchScope === 'all') {
+    renderProjects();
+  }
+  if (focusEditor && view) {
+    view.focus();
+  }
+}
+
+// ------------------------------------------------------------------ 编辑器
+function buildEditorState(doc) {
+  return CM.EditorState.create({
+    doc: doc,
+    extensions: [
+      CM.lineNumbers({
+        domEventHandlers: {
+          mousedown(editorView, block) {
+            const line = editorView.state.doc.lineAt(block.from);
+            copyText(line.text, '已复制第 ' + line.number + ' 行');
+            return true;
+          }
+        }
+      }),
+      CM.highlightActiveLineGutter(),
+      CM.highlightActiveLine(),
+      CM.highlightSpecialChars(),
+      CM.drawSelection(),
+      CM.history(),
+      CM.EditorView.lineWrapping,
+      // 内容全是命令、路径、地址，拼写检查只会碍事
+      CM.EditorView.contentAttributes.of({
+        spellcheck: 'false',
+        autocorrect: 'off',
+        autocapitalize: 'off'
+      }),
+      CM.placeholder('粘贴项目信息，用空行把「会一起用的一组」分开'),
+      CM.keymap.of([
+        {
+          key: 'Mod-f',
+          run() {
+            els.search.focus();
+            els.search.select();
+            return true;
+          }
+        },
+        {
+          key: 'Mod-Shift-c',
+          run(editorView) {
+            const selection = editorView.state.selection.main;
+            if (selection.empty) {
+              return false;
+            }
+            copyText(editorView.state.sliceDoc(selection.from, selection.to));
+            return true;
+          }
+        },
+        ...CM.defaultKeymap,
+        ...CM.historyKeymap
+      ]),
+      colorPlugin,
+      searchField,
+      CM.EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          onDocChanged(update.state.doc.toString());
+        }
+        if (update.docChanged || update.selectionSet) {
+          updateHead();
+        }
+      }),
+      CM.EditorView.domEventHandlers({
+        dblclick: handleDoubleClick,
+        contextmenu: handleContextMenu
+      })
+    ]
+  });
+}
+
+function setEditorDoc(text) {
+  if (!view) {
+    return;
+  }
+  suppressChange = true;
+  view.setState(buildEditorState(text));
+  suppressChange = false;
+  searchMatches = [];
+  searchIndex = -1;
+  view.scrollDOM.scrollTop = 0;
+  // 切项目后保留查找词，命中结果在新内容里重新算
+  if (searchText.trim()) {
+    runSearch();
+    if (searchMatches.length) {
+      gotoMatch(0);
+    }
+  } else {
+    updateSearchCount();
+  }
+}
+
+function onDocChanged(text) {
+  if (suppressChange) {
+    return;
+  }
+  const project = activeProject();
+  if (!project) {
+    return;
+  }
+  project.text = text;
+  project.updatedAt = Date.now();
+  setStatus('编辑中…');
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+  }
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    window.api.storeSave(store);
+    setStatus('已保存');
+  }, 250);
+}
+
+function flushSave() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  window.api.storeSave(store);
+}
+
+// 双击：让 a/b 这种账号密码整对选中，路径整段选中
+function handleDoubleClick(event) {
+  if (!view) {
+    return false;
+  }
+  const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
+  if (position == null) {
+    return false;
+  }
+  const line = view.state.doc.lineAt(position);
+  const text = line.text;
+  const offset = position - line.from;
+
+  let start = offset;
+  let end = offset;
+  while (start > 0 && !/\s/.test(text[start - 1])) {
+    start--;
+  }
+  while (end < text.length && !/\s/.test(text[end])) {
+    end++;
+  }
+  const fragment = text.slice(start, end);
+
+  // 链接和启动参数保持浏览器默认的选词行为
+  if (fragment.includes('://') || !fragment.includes('/')) {
+    return false;
+  }
+
+  view.dispatch({
+    selection: { anchor: line.from + start, head: line.from + end }
+  });
+  return true;
+}
+
+function paragraphAt(position) {
+  const doc = view.state.doc;
+  const line = doc.lineAt(position);
+  if (!line.text.trim()) {
+    return null;
+  }
+  let first = line.number;
+  let last = line.number;
+  while (first > 1 && doc.line(first - 1).text.trim() !== '') {
+    first--;
+  }
+  while (last < doc.lines && doc.line(last + 1).text.trim() !== '') {
+    last++;
+  }
+  return {
+    from: doc.line(first).from,
+    to: doc.line(last).to,
+    text: doc.sliceString(doc.line(first).from, doc.line(last).to)
+  };
+}
+
+function handleContextMenu(event) {
+  event.preventDefault();
+  if (!view) {
+    return true;
+  }
+
+  const doc = view.state.doc;
+  const selection = view.state.selection.main;
+  const selected = selection.empty ? '' : doc.sliceString(selection.from, selection.to);
+  const position = view.posAtCoords({ x: event.clientX, y: event.clientY });
+
+  let lineText = '';
+  let paragraph = null;
+  let link = '';
+
+  if (position != null) {
+    const line = doc.lineAt(position);
+    lineText = line.text;
+    paragraph = paragraphAt(position);
+    const match = lineText.match(/https?:\/\/[^\s"'<>，。、）)】\]]+/i);
+    if (match) {
+      link = match[0];
+    }
+  }
+  if (!link && selected) {
+    const match = selected.match(/https?:\/\/[^\s"'<>，。、）)】\]]+/i);
+    if (match) {
+      link = match[0];
+    }
+  }
+
+  window.api.editorMenu({
+    selected: selected,
+    line: lineText,
+    paragraph: paragraph ? paragraph.text : '',
+    link: link
+  }).then((action) => {
+    if (!action) {
+      view.focus();
+      return;
+    }
+    if (action === 'copied') {
+      toast('已复制');
+    } else if (action === 'opened') {
+      toast('已在浏览器打开');
+    } else if (action === 'selectAll') {
+      view.dispatch({ selection: { anchor: 0, head: doc.length } });
+      view.focus();
+    } else if (action === 'selectLine' && position != null) {
+      const line = doc.lineAt(position);
+      view.dispatch({ selection: { anchor: line.from, head: line.to } });
+      view.focus();
+    } else if (action === 'selectParagraph' && paragraph) {
+      view.dispatch({ selection: { anchor: paragraph.from, head: paragraph.to } });
+      view.focus();
+    } else {
+      view.focus();
+    }
+  });
+
+  return true;
 }
 
 // ------------------------------------------------------------------ 渲染
 function renderProjects() {
+  const needle = searchScope === 'all' ? searchText.trim().toLowerCase() : '';
   const frag = document.createDocumentFragment();
   for (const project of store.projects) {
     const row = document.createElement('div');
@@ -164,7 +573,16 @@ function renderProjects() {
 
     const count = document.createElement('span');
     count.className = 'p-count';
-    count.textContent = String(project.items.length);
+    if (needle) {
+      const hits = matchCountOf(project.text, needle);
+      row.classList.add(hits ? 'has-hit' : 'no-hit');
+      count.textContent = String(hits);
+      count.title = hits + ' 处命中';
+    } else {
+      const lines = lineCountOf(project.text);
+      count.textContent = String(lines);
+      count.title = lines + ' 行';
+    }
 
     row.append(dot, name, count);
     frag.appendChild(row);
@@ -172,116 +590,58 @@ function renderProjects() {
   els.projectList.replaceChildren(frag);
 }
 
-function renderItems() {
-  const keyword = searchText.trim().toLowerCase();
-  const rows = [];
-
-  if (searchScope === 'all') {
-    for (const project of store.projects) {
-      for (const item of project.items) {
-        if (!keyword || item.text.toLowerCase().includes(keyword)) {
-          rows.push({ item: item, project: project, showProject: true });
-        }
-      }
-    }
-  } else {
-    const project = activeProject();
-    if (project) {
-      for (const item of project.items) {
-        if (!keyword || item.text.toLowerCase().includes(keyword)) {
-          rows.push({ item: item, project: project, showProject: false });
-        }
-      }
-    }
+function lineCountOf(text) {
+  if (!text) {
+    return 0;
   }
-
-  rows.sort((a, b) => (b.item.pinned ? 1 : 0) - (a.item.pinned ? 1 : 0));
-
-  if (!rows.length) {
-    const empty = document.createElement('div');
-    empty.className = 'empty';
-    if (keyword) {
-      empty.textContent = '没有匹配「' + searchText.trim() + '」的条目';
-    } else {
-      empty.textContent = '还没有条目。\n在下方粘贴或输入，回车添加。';
-      empty.style.whiteSpace = 'pre-line';
-    }
-    els.items.replaceChildren(empty);
-    updateCounts();
-    return;
-  }
-
-  const frag = document.createDocumentFragment();
-  for (const row of rows) {
-    const kind = detectKind(row.item.text);
-    const el = document.createElement('div');
-    el.className = 'item k-' + kind + (row.item.pinned ? ' pinned' : '');
-    el.dataset.id = row.item.id;
-    el.title = row.item.text;
-
-    const dot = document.createElement('span');
-    dot.className = 'i-dot';
-
-    const text = document.createElement('span');
-    text.className = 'i-text';
-    if (row.showProject) {
-      const tag = document.createElement('span');
-      tag.className = 'i-tag';
-      tag.textContent = row.project.name;
-      text.appendChild(tag);
-    }
-    text.appendChild(textWithHit(row.item.text, keyword));
-
-    el.append(dot, text);
-    frag.appendChild(el);
-  }
-  els.items.replaceChildren(frag);
-  updateCounts();
+  return text.split('\n').filter((line) => line.trim() !== '').length;
 }
 
-function updateCounts() {
+function updateHead() {
   const project = activeProject();
-  const total = project ? project.items.length : 0;
-  els.count.textContent = total + ' 条';
-  els.projectName.value = project ? project.name : '';
+  const lines = view ? view.state.doc.lines : 0;
+  if (document.activeElement !== els.projectName) {
+    els.projectName.value = project ? project.name : '';
+  }
+  els.count.textContent = lines + ' 行';
   els.miniName.textContent = project ? project.name : '未选择项目';
-  els.miniCount.textContent = String(total);
-  if (searchScope === 'all' && searchText.trim()) {
-    els.count.textContent = els.items.querySelectorAll('.item').length + ' / ' + total + ' 条';
+  els.miniCount.textContent = view ? String(view.state.doc.lines) : '0';
+  if (!statusTimer) {
+    els.status.textContent = lines + ' 行 · 已保存';
   }
 }
 
-function renderAll() {
-  renderProjects();
-  renderItems();
-  setStatus('');
-}
-
-// ------------------------------------------------------------------ 操作
+// ------------------------------------------------------------------ 项目操作
 function selectProject(id) {
   if (store.activeProjectId === id) {
     return;
   }
+  flushSave();
   store.activeProjectId = id;
-  searchText = '';
-  els.search.value = '';
-  persist();
-  renderAll();
-  els.items.scrollTop = 0;
+  window.api.storeSave(store);
+  renderProjects();
+  setEditorDoc(currentText());
+  updateHead();
+  if (view) {
+    view.focus();
+  }
 }
 
 function addProject() {
+  flushSave();
   const index = store.projects.length + 1;
   const project = {
     id: uid('p_'),
     name: '新项目 ' + index,
-    items: [],
+    text: '',
     updatedAt: Date.now()
   };
   store.projects.push(project);
   store.activeProjectId = project.id;
-  persist();
-  renderAll();
+  window.api.storeSave(store);
+  renderProjects();
+  setEditorDoc('');
+  updateHead();
   els.projectName.focus();
   els.projectName.select();
 }
@@ -297,7 +657,7 @@ async function deleteProject(id) {
   }
   const ok = await window.api.confirm({
     message: '删除项目「' + project.name + '」？',
-    detail: '将同时删除其中 ' + project.items.length + ' 条信息，不可撤销。建议先导出备份。',
+    detail: '将同时删除其中 ' + lineCountOf(project.text) + ' 行内容，不可撤销。建议先导出备份。',
     confirmLabel: '删除'
   });
   if (!ok) {
@@ -307,8 +667,10 @@ async function deleteProject(id) {
   if (store.activeProjectId === id) {
     store.activeProjectId = store.projects[0].id;
   }
-  persist();
-  renderAll();
+  window.api.storeSave(store);
+  renderProjects();
+  setEditorDoc(currentText());
+  updateHead();
   toast('已删除项目');
 }
 
@@ -323,110 +685,12 @@ function renameActiveProject(name) {
     return;
   }
   project.name = trimmed;
-  persist();
+  window.api.storeSave(store);
   renderProjects();
   els.miniName.textContent = trimmed;
 }
 
-function addLines(raw) {
-  const project = activeProject();
-  if (!project) {
-    return;
-  }
-  const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-  if (!lines.length) {
-    return;
-  }
-  for (const line of lines) {
-    project.items.push({ id: uid('i_'), text: line, pinned: false });
-  }
-  project.updatedAt = Date.now();
-  persist();
-  renderAll();
-  els.items.scrollTop = els.items.scrollHeight;
-  toast('已添加 ' + lines.length + ' 条');
-}
-
-function copyItem(id) {
-  const found = findItem(id);
-  if (!found) {
-    return;
-  }
-  window.api.copy(found.item.text);
-  toast('已复制');
-  const row = els.items.querySelector('.item[data-id="' + id + '"]');
-  if (row) {
-    row.classList.add('copied');
-    setTimeout(() => row.classList.remove('copied'), 420);
-  }
-}
-
-function removeItem(id) {
-  const found = findItem(id);
-  if (!found) {
-    return;
-  }
-  found.project.items = found.project.items.filter((it) => it.id !== id);
-  persist();
-  renderAll();
-  toast('已删除');
-}
-
-function startEdit(id) {
-  const found = findItem(id);
-  if (!found) {
-    return;
-  }
-  const row = els.items.querySelector('.item[data-id="' + id + '"]');
-  if (!row) {
-    return;
-  }
-  const textEl = row.querySelector('.i-text');
-  if (!textEl) {
-    return;
-  }
-
-  editingId = id;
-  row.style.cursor = 'text';
-
-  const editor = document.createElement('textarea');
-  editor.className = 'i-edit';
-  editor.value = found.item.text;
-  editor.rows = 2;
-  textEl.replaceWith(editor);
-  editor.focus();
-  editor.select();
-
-  const finish = (save) => {
-    if (editingId !== id) {
-      return;
-    }
-    editingId = null;
-    if (save) {
-      const value = editor.value.trim();
-      if (value && value !== found.item.text) {
-        found.item.text = value;
-        found.project.updatedAt = Date.now();
-        persist();
-      }
-    }
-    renderAll();
-  };
-
-  editor.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      finish(true);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      finish(false);
-    }
-  });
-  editor.addEventListener('blur', () => finish(true));
-  editor.addEventListener('click', (event) => event.stopPropagation());
-  editor.addEventListener('pointerdown', (event) => event.stopPropagation());
-}
-
+// ------------------------------------------------------------------ 导出
 async function doExport(scope) {
   const path = scope === 'all'
     ? await window.api.exportAll()
@@ -493,7 +757,7 @@ function makeDraggable(el, onTap) {
   el.addEventListener('pointercancel', end);
 }
 
-// ------------------------------------------------------------------ 状态
+// ------------------------------------------------------------------ 外观状态
 function applyState(state) {
   if (!state) {
     return;
@@ -506,7 +770,9 @@ function applyState(state) {
   els.panel.hidden = collapsed;
   els.mini.hidden = !collapsed;
   if (collapsed) {
-    updateCounts();
+    updateHead();
+  } else if (view) {
+    view.requestMeasure();
   }
 }
 
@@ -523,7 +789,7 @@ function tickClock() {
   els.miniTime.textContent = hhmmss.slice(0, 5);
 }
 
-// ------------------------------------------------------------------ 绑定
+// ------------------------------------------------------------------ 事件
 function bindEvents() {
   makeDraggable(els.titlebar, null);
   makeDraggable(els.mini, () => window.api.setCollapsed(false));
@@ -563,91 +829,38 @@ function bindEvents() {
 
   els.search.addEventListener('input', () => {
     searchText = els.search.value;
-    renderItems();
+    runSearch();
   });
 
   els.search.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      els.search.value = '';
-      searchText = '';
-      renderItems();
-      els.search.blur();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      stepMatch(event.shiftKey ? -1 : 1);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      clearSearch(true);
     }
   });
 
   els.scopeBtn.addEventListener('click', () => {
     searchScope = searchScope === 'project' ? 'all' : 'project';
     els.scopeBtn.dataset.scope = searchScope;
-    els.scopeBtn.textContent = searchScope === 'all' ? '全部项目' : '当前项目';
-    renderItems();
+    els.scopeBtn.textContent = searchScope === 'all' ? '全部项目' : '本项目';
+    runSearch();
+    if (searchScope === 'project') {
+      renderProjects();
+    }
+    toast(searchScope === 'all' ? '范围：全部项目，左栏显示命中数' : '范围：当前项目');
   });
 
-  els.items.addEventListener('click', (event) => {
-    const row = event.target.closest('.item');
-    if (!row || editingId) {
+  els.btnCopyAll.addEventListener('click', () => {
+    const text = currentText();
+    if (!text.trim()) {
+      toast('当前项目还是空的');
       return;
     }
-    const id = row.dataset.id;
-    if (pendingClick) {
-      clearTimeout(pendingClick);
-    }
-    pendingClick = setTimeout(() => {
-      pendingClick = null;
-      copyItem(id);
-    }, 210);
+    copyText(text, '已复制整个项目');
   });
-
-  els.items.addEventListener('dblclick', (event) => {
-    const row = event.target.closest('.item');
-    if (!row) {
-      return;
-    }
-    if (pendingClick) {
-      clearTimeout(pendingClick);
-      pendingClick = null;
-    }
-    startEdit(row.dataset.id);
-  });
-
-  els.items.addEventListener('contextmenu', async (event) => {
-    event.preventDefault();
-    const row = event.target.closest('.item');
-    if (!row) {
-      return;
-    }
-    const found = findItem(row.dataset.id);
-    if (!found) {
-      return;
-    }
-    const action = await window.api.itemMenu({ item: found.item });
-    if (action === 'copied') {
-      toast('已复制');
-    } else if (action === 'opened') {
-      toast('已在浏览器打开');
-    } else if (action === 'edit') {
-      startEdit(found.item.id);
-    } else if (action === 'pin') {
-      found.item.pinned = !found.item.pinned;
-      persist();
-      renderItems();
-    } else if (action === 'delete') {
-      removeItem(found.item.id);
-    }
-  });
-
-  els.composer.addEventListener('input', () => {
-    els.composer.style.height = 'auto';
-    els.composer.style.height = Math.min(88, els.composer.scrollHeight) + 'px';
-  });
-
-  els.composer.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      commitComposer();
-    }
-  });
-
-  els.btnAdd.addEventListener('click', () => commitComposer());
 
   els.btnExportProject.addEventListener('click', () => doExport('project'));
   els.btnExportAll.addEventListener('click', () => doExport('all'));
@@ -659,17 +872,8 @@ function bindEvents() {
       els.search.select();
     }
   });
-}
 
-function commitComposer() {
-  const raw = els.composer.value;
-  if (!raw.trim()) {
-    return;
-  }
-  addLines(raw);
-  els.composer.value = '';
-  els.composer.style.height = '30px';
-  els.composer.focus();
+  window.addEventListener('beforeunload', () => flushSave());
 }
 
 // ------------------------------------------------------------------ 启动
@@ -679,11 +883,17 @@ async function init() {
   applyState(state);
   window.api.onState(applyState);
 
+  view = new CM.EditorView({
+    state: buildEditorState(currentText()),
+    parent: els.editorWrap
+  });
+
   bindEvents();
-  renderAll();
+  renderProjects();
+  updateHead();
   tickClock();
   setInterval(tickClock, 500);
-  els.composer.focus();
+  view.focus();
 }
 
 init();

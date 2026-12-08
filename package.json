@@ -1,19 +1,24 @@
 {
   "name": "float-clock",
   "productName": "FloatClock",
-  "version": "1.1.0",
-  "description": "悬浮置顶的项目信息底座：多项目切换、点行即复制、全文搜索、导出 txt",
+  "version": "1.2.0",
+  "description": "悬浮置顶的项目信息底座：多项目切换、记事本式编辑、点行号即复制、全文搜索、导出 txt",
   "main": "electron/main.js",
   "author": "FloatClock",
   "license": "MIT",
   "private": true,
   "scripts": {
+    "build:cm": "esbuild tools/cm-entry.js --bundle --format=iife --global-name=CM6 --minify --outfile=renderer/vendor/codemirror.bundle.js",
     "start": "electron .",
     "dist": "electron-builder --win"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "electron": "45.6.1",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.28.2"
   },
   "build": {
     "appId": "com.floatclock.desktop",
@@ -32,11 +37,15 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

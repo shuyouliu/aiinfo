@@ -32,8 +32,9 @@
 
       <div class="searchbar">
         <span class="search-icon">⌕</span>
-        <input id="search" type="text" placeholder="搜索条目…" spellcheck="false" autocomplete="off">
-        <button class="scope" id="scopeBtn" data-scope="project" title="切换搜索范围">当前项目</button>
+        <input id="search" type="text" placeholder="查找…（回车跳到下一个）" spellcheck="false" autocomplete="off">
+        <span class="search-count" id="searchCount" hidden></span>
+        <button class="scope" id="scopeBtn" data-scope="project" title="切换搜索范围">本项目</button>
       </div>
 
       <div class="body">
@@ -48,21 +49,16 @@
         <main class="content">
           <div class="content-head">
             <input id="projectName" class="project-name" type="text" spellcheck="false" autocomplete="off">
-            <span class="count" id="count">0 条</span>
+            <span class="count" id="count">0 行</span>
           </div>
-
-          <div class="items" id="items"></div>
-
-          <div class="composer">
-            <textarea id="composer" rows="1" placeholder="粘贴或输入，回车添加"></textarea>
-            <button class="add-btn" id="btnAdd" title="添加">添加</button>
-          </div>
+          <div class="editor-wrap" id="editorWrap"></div>
         </main>
       </div>
 
       <footer class="statusbar">
         <span class="status-text" id="status">就绪</span>
         <div class="status-actions">
+          <button class="link-btn" id="btnCopyAll">复制全部</button>
           <button class="link-btn" id="btnExportProject">导出当前</button>
           <button class="link-btn" id="btnExportAll">导出全部</button>
         </div>
@@ -72,6 +68,7 @@
     <div class="toast" id="toast"></div>
   </div>
 
+  <script src="vendor/codemirror.bundle.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

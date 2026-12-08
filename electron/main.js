@@ -29,29 +29,35 @@ const DEFAULTS = {
 
 const OPACITIES = [0.35, 0.5, 0.65, 0.8, 0.9, 1];
 
-const SIZE_EXPANDED = { width: 460, height: 640 };
+// 宽度按最长的一行启动参数（-Dspring.cloud.nacos...≈56 字符）留够，避免整条折行
+const SIZE_EXPANDED = { width: 540, height: 660 };
 const SIZE_COLLAPSED = { width: 300, height: 60 };
 
-const STORE_VERSION = 1;
+const STORE_VERSION = 2;
 
 // 首次运行的示例内容，全部为占位值，不涉及任何真实环境
-const SEED_ITEMS = [
+// 用空行分段：一段 = 一组会一起用到的信息
+const SEED_TEXT = [
   '原型：http://10.0.0.10:8080/doc.html',
   '需求文档：http://10.0.0.10:8080/device.pdf',
+  '',
   '/opt/app/deploy',
+  '',
   '10.0.0.10',
   'http://10.0.0.10:8080/login  demo/demo123',
+  '',
   '-Dspring.cloud.nacos.discovery.service=demo-local',
   '-Dxxl-job.enable=false',
   '-Dspring.kafka.consumer.group-id=testdemo-local',
+  '',
   'v1.0.0.0',
+  '',
   'http://10.0.0.10:8081  demo/demo123',
   'https://devops.example.com/',
-  '10000001',
+  '',
   '10.0.0.10  3306  demo_user  1.0.0',
-  'mysql 10.0.0.10',
-  '/opt/app/deploy/logs'
-];
+  'mysql 10.0.0.10'
+].join('\n');
 
 let config = Object.assign({}, DEFAULTS);
 let store = null;
@@ -117,11 +123,48 @@ function seedStore() {
       {
         id: uid('p_'),
         name: '设备管理平台',
-        items: SEED_ITEMS.map((text) => ({ id: uid('i_'), text: text, pinned: false })),
+        text: SEED_TEXT,
         updatedAt: Date.now()
       }
     ]
   };
+}
+
+// 仅用于老数据迁移时判断"是不是同一类信息"，据此补空行分段
+function itemKind(raw) {
+  const t = String(raw || '').trim();
+  if (!t) {
+    return 'blank';
+  }
+  if (t.startsWith('-D') || t.startsWith('--')) {
+    return 'param';
+  }
+  if (/https?:\/\//i.test(t) || /^www\./i.test(t)) {
+    return 'link';
+  }
+  if (t.startsWith('/') || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith('~/')) {
+    return 'path';
+  }
+  return 'other';
+}
+
+// v1（一行一条的数组）→ v2（整块文本），在类型跳变处插入空行还原分段
+function migrateItems(items) {
+  const lines = [];
+  let prevKind = null;
+  for (const item of items) {
+    const text = typeof item === 'string' ? item : (item && typeof item.text === 'string' ? item.text : '');
+    if (!text.trim()) {
+      continue;
+    }
+    const kind = itemKind(text);
+    if (prevKind !== null && kind !== prevKind && lines[lines.length - 1] !== '') {
+      lines.push('');
+    }
+    lines.push(text);
+    prevKind = kind;
+  }
+  return lines.join('\n');
 }
 
 function normalizeStore(raw) {
@@ -133,27 +176,16 @@ function normalizeStore(raw) {
     if (!project || typeof project.name !== 'string') {
       continue;
     }
-    const items = [];
-    if (Array.isArray(project.items)) {
-      for (const item of project.items) {
-        if (!item) {
-          continue;
-        }
-        const text = typeof item.text === 'string' ? item.text : String(item);
-        if (!text.trim()) {
-          continue;
-        }
-        items.push({
-          id: typeof item.id === 'string' ? item.id : uid('i_'),
-          text: text,
-          pinned: !!item.pinned
-        });
-      }
+    let text = '';
+    if (typeof project.text === 'string') {
+      text = project.text;
+    } else if (Array.isArray(project.items)) {
+      text = migrateItems(project.items);
     }
     result.projects.push({
       id: typeof project.id === 'string' ? project.id : uid('p_'),
       name: project.name,
-      items: items,
+      text: text,
       updatedAt: typeof project.updatedAt === 'number' ? project.updatedAt : Date.now()
     });
   }
@@ -174,7 +206,7 @@ function loadStore() {
     store.projects.push({
       id: uid('p_'),
       name: '新项目',
-      items: [],
+      text: '',
       updatedAt: Date.now()
     });
   }
@@ -222,11 +254,10 @@ function stamp() {
 function projectToText(project) {
   const lines = [];
   lines.push('# ' + project.name);
-  lines.push('# 条目数：' + project.items.length);
+  lines.push('# 导出于 ' + stamp());
+  lines.push('#' + '-'.repeat(58));
   lines.push('');
-  for (const item of project.items) {
-    lines.push(item.text);
-  }
+  lines.push(project.text);
   return lines.join('\r\n');
 }
 
@@ -238,12 +269,10 @@ function allToText() {
   lines.push('');
   for (const project of store.projects) {
     lines.push('='.repeat(60));
-    lines.push('# ' + project.name + '   （' + project.items.length + ' 条）');
+    lines.push('# ' + project.name);
     lines.push('='.repeat(60));
     lines.push('');
-    for (const item of project.items) {
-      lines.push(item.text);
-    }
+    lines.push(project.text);
     lines.push('');
   }
   return lines.join('\r\n');
@@ -494,12 +523,13 @@ function popupMenu() {
   menu.popup({ window: win || undefined });
 }
 
-async function showItemMenu(payload) {
-  const item = payload && payload.item ? payload.item : null;
-  const text = item ? item.text : '';
-  // 信息常常是「原型：http://…」这种混合行，把里面的链接抠出来
-  const match = text.match(/https?:\/\/[^\s"'<>，。、）)】\]]+/i);
-  const link = match ? match[0] : '';
+async function showEditorMenu(payload) {
+  const info = payload || {};
+  const selected = typeof info.selected === 'string' ? info.selected : '';
+  const line = typeof info.line === 'string' ? info.line : '';
+  const paragraph = typeof info.paragraph === 'string' ? info.paragraph : '';
+  const link = typeof info.link === 'string' ? info.link : '';
+
   return new Promise((resolve) => {
     let settled = false;
     const done = (value) => {
@@ -508,38 +538,33 @@ async function showItemMenu(payload) {
         resolve(value);
       }
     };
+    const copy = (text) => {
+      if (text) {
+        clipboard.writeText(text);
+        console.log('[clipboard] ' + text.slice(0, 60).replace(/\r?\n/g, ' '));
+      }
+      done('copied');
+    };
+
     const menu = Menu.buildFromTemplate([
-      {
-        label: '复制整行',
-        click: () => {
-          clipboard.writeText(text);
-          done('copied');
-        }
-      },
-      {
-        label: '只复制链接',
-        visible: !!link,
-        click: () => {
-          clipboard.writeText(link);
-          done('copied');
-        }
-      },
+      { label: '复制选中', enabled: !!selected, click: () => copy(selected) },
+      { label: '复制本行', enabled: !!line.trim(), click: () => copy(line) },
+      { label: '复制本段', enabled: !!paragraph.trim(), click: () => copy(paragraph) },
+      { type: 'separator' },
       {
         label: '打开链接',
-        visible: !!link,
+        enabled: !!link,
         click: () => {
-          shell.openExternal(link);
+          if (link) {
+            shell.openExternal(link);
+          }
           done('opened');
         }
       },
+      { label: '选中整行', enabled: !!line, click: () => done('selectLine') },
+      { label: '选中整段', enabled: !!paragraph, click: () => done('selectParagraph') },
       { type: 'separator' },
-      { label: '编辑', click: () => done('edit') },
-      {
-        label: item && item.pinned ? '取消置顶' : '置顶显示',
-        click: () => done('pin')
-      },
-      { type: 'separator' },
-      { label: '删除', click: () => done('delete') }
+      { label: '全选', click: () => done('selectAll') }
     ]);
     menu.popup({
       window: win || undefined,
@@ -604,6 +629,18 @@ function createWindow() {
   win.webContents.on('did-fail-load', () => {
     if (win && !win.isDestroyed()) {
       win.reload();
+    }
+  });
+
+  // 渲染层报错转发到临时文件，便于无 DevTools 时排查（需 FLOATCLOCK_DEBUG=1）
+  win.webContents.on('console-message', (details) => {
+    if (process.env.FLOATCLOCK_DEBUG && details) {
+      try {
+        fs.appendFileSync(path.join(app.getPath('temp'), 'floatclock-renderer.log'),
+          '[' + details.level + '] ' + details.message + ' (' + details.sourceId + ':' + details.lineNumber + ')\n');
+      } catch (err) {
+        // 忽略
+      }
     }
   });
 
@@ -701,7 +738,7 @@ function setupIpc() {
     return exportText('floatclock-' + stamp().replace(/[: ]/g, '-') + '.txt', allToText());
   });
 
-  ipcMain.handle('item:menu', async (event, payload) => showItemMenu(payload));
+  ipcMain.handle('editor:menu', async (event, payload) => showEditorMenu(payload));
 
   ipcMain.handle('dialog:confirm', async (event, options) => {
     const opts = options || {};

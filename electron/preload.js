@@ -26,7 +26,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // 菜单
   showMenu: () => ipcRenderer.send('menu:popup'),
-  itemMenu: (payload) => ipcRenderer.invoke('item:menu', payload),
+  editorMenu: (payload) => ipcRenderer.invoke('editor:menu', payload),
 
   // 对话框
   confirm: (options) => ipcRenderer.invoke('dialog:confirm', options),
