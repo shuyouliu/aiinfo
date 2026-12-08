@@ -1,4 +1,4 @@
-﻿// FloatClock - 项目信息底座（Win32 + Direct2D 版）
+// FloatClock - 项目信息底座（Win32 + Direct2D 版）
 // 共享声明：尺寸常量、数据结构、全局状态、跨文件函数
 #pragma once
 
@@ -35,6 +35,10 @@ constexpr float kGutterW    = 26.0f;
 constexpr float kEditorPadL = 4.0f;
 constexpr float kEditorPadR = 10.0f;
 constexpr float kEditorPadT = 6.0f;
+constexpr float kScrollW    = 6.0f;     // 滚动条槽宽
+constexpr float kScrollGap  = 3.0f;     // 滚动条与文字区的间距
+constexpr float kScrollMinH = 24.0f;    // 滑块最小高度
+constexpr float kScrollWide = 10.0f;    // 悬停/拖动时滑块加宽的宽度
 constexpr float kFontSize   = 12.0f;
 constexpr float kLineH      = 19.5f;    // 12px * 1.62
 constexpr float kGutterSize = 10.0f;
@@ -169,6 +173,11 @@ struct UiState {
 
     bool      selectByDrag = false;
     bool      needRepaint  = true;
+
+    // 滚动条
+    bool      hoverScroll  = false;
+    bool      scrollDrag   = false;
+    float     scrollGrabY  = 0.0f;      // 按下点相对滑块顶边的偏移
 };
 
 // ------------------------------------------------------------------ 全局
@@ -262,8 +271,11 @@ void         DocSelectParagraph(int line);
 void         DocMoveCaret(int dir, bool extend, bool byWord);   // dir: -1 左/上 +1 右/下
 void         DocMoveLine(int delta, bool extend);
 void         DocHomeEnd(bool end, bool extend);
-void         DocScrollBy(int delta);
+bool         DocScrollBy(int delta);
 void         DocEnsureCaretVisible();
+bool         DocScrollTo(int y);
+void         DocScrollToRatio(float ratio);
+bool         DocScrollBarRects(D2D1_RECT_F* track, D2D1_RECT_F* thumb);  // 不可滚动时返回 false
 
 int          DocVLineAtY(float y, bool* inText);
 size_t       DocPosAtPoint(float x, float y, int* outLine);
@@ -298,6 +310,7 @@ struct Layout {
     D2D1_RECT_F list{};
     D2D1_RECT_F contentHead{}, nameBox{}, lineCount{};
     D2D1_RECT_F editor{}, gutter{}, textArea{};
+    D2D1_RECT_F scrollTrack{};          // 滚动条槽（卡片坐标）
     D2D1_RECT_F status{}, statusText{}, btnCopyAll{}, btnExportOne{}, btnExportAll{};
     D2D1_RECT_F miniDot{}, miniName{}, miniCount{}, miniTime{}, miniBtn{};
 };
@@ -341,6 +354,10 @@ extern FmtSet  g_fmt;
 void  PaintRebuildFonts();
 void  PaintCore(ID2D1RenderTarget* rt, const std::wstring& clock);
 void  PaintEditor(ID2D1RenderTarget* rt);
+void  PaintBackdrop(ID2D1RenderTarget* rt);                            // 阴影 + 卡片底 + 静态分隔线
+void  PaintForeground(ID2D1RenderTarget* rt, const std::wstring& clock); // 文字与所有可变元素
+void  PaintScrollbar(ID2D1RenderTarget* rt);
+void  PaintTextCacheClear();   // 文本或画刷变了，缓存的行走 TextLayout 必须扔
 void  DrawTextBox(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, const std::wstring& text,
                   IDWriteTextFormat* fmt, ID2D1Brush* brush,
                   DWRITE_TEXT_ALIGNMENT align, bool clipToBox);
@@ -353,6 +370,7 @@ void   LAYOUT_ApplyToWindow(bool reposition);
 void   Paint();
 void   InvalidateAll();
 void   RepaintNow();
+void   RepaintAsync();   // 合并到队列尾部，连续滚轮只画一帧
 
 // ui.cpp
 int    UiProjectRowAt(float x, float y, int* index);

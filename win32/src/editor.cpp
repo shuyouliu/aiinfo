@@ -145,11 +145,25 @@ static void PaintGutter(ID2D1RenderTarget* rt, int firstVi, int lastVi)
         DrawTextBox(rt, D2D1::RectF(row.left, row.top, row.right - 8, row.bottom),
                     num, g_fmt.mono10, brush, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
     }
+}
 
-    // 槽右侧分隔线
-    D2D1_RECT_F sep = D2D1::RectF(ox + g_lay.gutter.right - 1, oy + g_lay.gutter.top,
-                                  ox + g_lay.gutter.right, oy + g_lay.gutter.bottom);
-    rt->FillRectangle(&sep, g_br.line);
+// 每条视觉行的 TextLayout 缓存。
+// DirectWrite 成型一次不便宜，而滚动只是改变 y 偏移，行内容并没变 ——
+// 把 layout 留住，滚动时每帧就只剩 DrawTextLayout。
+// 里面的 drawing effect 存的是画刷指针，所以画刷必须是持久的（main.cpp 里已保证）。
+static std::vector<IDWriteTextLayout*> g_lineLayout;
+static std::vector<std::wstring>        g_lineText;
+static float                            g_lineWrapW = -1.0f;
+
+void PaintTextCacheClear()
+{
+    for (IDWriteTextLayout* p : g_lineLayout)
+    {
+        if (p) p->Release();
+    }
+    g_lineLayout.clear();
+    g_lineText.clear();
+    g_lineWrapW = -1.0f;
 }
 
 static void PaintTextLines(ID2D1RenderTarget* rt, int firstVi, int lastVi)
@@ -157,6 +171,24 @@ static void PaintTextLines(ID2D1RenderTarget* rt, int firstVi, int lastVi)
     const float ox = g_lay.pad, oy = g_lay.pad;
     const float baseY = oy + g_lay.textArea.top - (float)g_doc.scrollY;
     const float width = g_lay.textArea.right - g_lay.textArea.left;
+
+    // 折行宽度变了，所有 layout 都得重来
+    if (fabsf(width - g_lineWrapW) > 0.5f)
+    {
+        PaintTextCacheClear();
+        g_lineWrapW = width;
+    }
+
+    size_t want = g_doc.vlines.size();
+    if (g_lineLayout.size() != want)
+    {
+        for (size_t i = want; i < g_lineLayout.size(); ++i)
+        {
+            if (g_lineLayout[i]) g_lineLayout[i]->Release();
+        }
+        g_lineLayout.resize(want, nullptr);
+        g_lineText.resize(want);
+    }
 
     std::vector<Token> tokens;
 
@@ -170,31 +202,40 @@ static void PaintTextLines(ID2D1RenderTarget* rt, int firstVi, int lastVi)
         std::wstring slice = text.substr(v.start, v.end - v.start);
         if (slice.empty()) continue;
 
-        IDWriteTextLayout* layout = nullptr;
-        if (FAILED(g_dw->CreateTextLayout(slice.c_str(), (UINT32)slice.size(), g_fmt.mono12,
-                                          width + 40.0f, kLineH, &layout)) || !layout)
+        IDWriteTextLayout* layout = g_lineLayout[vi];
+        if (!layout || g_lineText[vi] != slice)
         {
-            continue;
-        }
-        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            if (layout) { layout->Release(); layout = nullptr; }
 
-        // 着色：把逻辑行的 token 裁剪到本视觉行
-        DocTokens(v.line, tokens);
-        for (const Token& a : tokens)
-        {
-            int from = std::max(a.from, v.start);
-            int to   = std::min(a.to, v.end);
-            if (from >= to) continue;
-            UINT32 len = (UINT32)(to - from);
-            DWRITE_TEXT_RANGE range = { (UINT32)(from - v.start), len };
-            ID2D1Brush* brush = (a.kind >= 1 && a.kind <= 4) ? g_br.arc[a.kind] : g_br.fg;
-            layout->SetDrawingEffect(brush, range);
+            if (FAILED(g_dw->CreateTextLayout(slice.c_str(), (UINT32)slice.size(), g_fmt.mono12,
+                                              width + 40.0f, kLineH, &layout)) || !layout)
+            {
+                g_lineLayout[vi] = nullptr;
+                g_lineText[vi].clear();
+                continue;
+            }
+            layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+            // 着色：把逻辑行的 token 裁剪到本视觉行，只在成型时设一次
+            DocTokens(v.line, tokens);
+            for (const Token& a : tokens)
+            {
+                int from = std::max(a.from, v.start);
+                int to   = std::min(a.to, v.end);
+                if (from >= to) continue;
+                UINT32 len = (UINT32)(to - from);
+                DWRITE_TEXT_RANGE range = { (UINT32)(from - v.start), len };
+                ID2D1Brush* brush = (a.kind >= 1 && a.kind <= 4) ? g_br.arc[a.kind] : g_br.fg;
+                layout->SetDrawingEffect(brush, range);
+            }
+
+            g_lineLayout[vi] = layout;
+            g_lineText[vi]   = slice;
         }
 
         float y = baseY + g_doc.vtop[vi];
         rt->DrawTextLayout(D2D1::Point2F(ox + g_lay.textArea.left, y), layout, g_br.fg);
-        layout->Release();
     }
 }
 
@@ -230,11 +271,32 @@ static void PaintCaret(ID2D1RenderTarget* rt)
     }
 }
 
+// 细滚动条：常驻 kScrollW，悬停或拖动时向两侧各扩一点。
+// 加宽只改绘制矩形，不改 textArea —— 否则会触发重新折行。
+void PaintScrollbar(ID2D1RenderTarget* rt)
+{
+    D2D1_RECT_F track, thumb;
+    if (!DocScrollBarRects(&track, &thumb)) return;
+
+    const float ox = g_lay.pad, oy = g_lay.pad;
+    const bool  active = g_ui.hoverScroll || g_ui.scrollDrag;
+    const float grow   = active ? (kScrollWide - kScrollW) * 0.5f : 0.0f;
+
+    D2D1_RECT_F r = D2D1::RectF(ox + thumb.left - grow, oy + thumb.top,
+                                ox + thumb.right + grow, oy + thumb.bottom);
+
+    ID2D1SolidColorBrush* brush = active ? g_br.dim : g_br.faint;
+    brush->SetColor(active ? ColFgDim() : ColFgFaint());
+    FillRoundRect(rt, r, (r.right - r.left) * 0.5f, brush);
+}
+
 void PaintEditor(ID2D1RenderTarget* rt)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
-    const D2D1_RECT_F clip = D2D1::RectF(ox + g_lay.editor.left, oy + g_lay.editor.top,
-                                         ox + g_lay.editor.right, oy + g_lay.editor.bottom);
+    // 文字层只裁到正文区（行号槽 + 文本区）。editor 顶上的项目名/行数那一行
+    // 不属于内容，滚动时半行文字会溢上去，必须靠这里挡住。
+    const D2D1_RECT_F clip = D2D1::RectF(ox + g_lay.gutter.left, oy + g_lay.textArea.top,
+                                         ox + g_lay.textArea.right, oy + g_lay.textArea.bottom);
 
     DocEnsureLayout(g_lay.textArea.right - g_lay.textArea.left);
 
@@ -262,4 +324,7 @@ void PaintEditor(ID2D1RenderTarget* rt)
     }
 
     rt->PopAxisAlignedClip();
+
+    // 滚动条自己在 editor 内，不受正文裁剪影响
+    PaintScrollbar(rt);
 }

@@ -3,8 +3,9 @@
 一个常驻桌面右上角的**悬浮项目信息面板**：把项目地址、账号、启动参数、本地路径这些随时要查的东西贴在屏幕上，
 背景半透、文字实心，不挡视线也不吃内存。
 
-- **单文件 301 KB**，纯 Win32 + Direct2D/DirectWrite，静态链接，无运行时、无 Electron、无 Web 引擎
-- 首次出窗口约 170 ms；空闲约 68 MB 工作集（41 MB 私有），每秒重绘一次 CPU 约 2%
+- **单文件 305 KB**，纯 Win32 + Direct2D/DirectWrite，静态链接，无运行时、无 Electron、无 Web 引擎
+- 首次出窗口约 50 ms；空闲约 71 MB 工作集（50 MB 私有），每秒重绘一次 CPU 约 2%
+- 滚动一帧约 9 ms（200% DPI、1184×1424 整窗重绘）
 
 ## 为什么不用 Electron
 
@@ -13,9 +14,9 @@
 | | Electron 版（1.2.0） | 现在（2.0.0） |
 |---|---|---|
 | 安装包 | 116 MB | — |
-| 解包后 | 239 MB 主 exe + 49 MB locales + 24 MB dxcompiler… ≈ 360 MB | 301 KB |
-| 空载内存 | 约 120 MB | 约 68 MB 工作集 |
-| 冷启动 | 约 700 ms | 约 170 ms |
+| 解包后 | 239 MB 主 exe + 49 MB locales + 24 MB dxcompiler… ≈ 360 MB | 305 KB |
+| 空载内存 | 约 120 MB | 约 71 MB 工作集 |
+| 冷启动 | 约 700 ms | 约 50 ms |
 
 100 MB 不是 CodeMirror 的问题——CodeMirror 打进的 bundle 只有 287 KB，占 0.08%。
 成本全在 Chromium 运行时本身。只要还留着 Electron，体积就不可能低于 100 MB，
@@ -39,6 +40,8 @@
 - 记事本式直接编辑，自动落盘（停止输入 300 ms 后保存，退出前再存一次）
 - 撤销/重做（Ctrl+Z / Ctrl+Y），跨行选择，Shift+方向键、Home/End、PgUp/PgDn
 - 折行：CJK 全角/半角分别测量，超出宽度自动换行，行号只在逻辑行首显示
+- 右侧常驻 6 px 细滚动条：滑块高度按视口占比，可拖动、可点槽翻页，悬停自动加宽
+- 滚轮一格 3 行；连发的滚轮消息合并成一帧，滚到顶/底不再空转重绘
 - 点行号槽**直接复制整行**
 - 双击账号 `user/pass` 选中整对；双击链接只选单词
 - 输入法（IME）候选窗跟随光标，组合串自己画，不用系统那个灰框
@@ -98,8 +101,8 @@ win32/
   res/app.ico
   src/common.h     尺寸常量、配色、数据结构、全局状态、跨文件函数声明
   src/main.cpp     入口、窗口过程、DIB/Direct2D 渲染管线、UpdateLayeredWindow
-  src/paint.cpp    布局计算 + 外框绘制（卡片/标题栏/搜索栏/侧栏/状态栏/小条/提示条）
-  src/editor.cpp   编辑区绘制（文字、选区、光标、行号、搜索高亮、着色）
+  src/paint.cpp    布局计算 + 外框绘制（背景层：阴影/卡片/分隔线；前景层：标题栏/搜索栏/侧栏/状态栏/小条/提示条）
+  src/editor.cpp   编辑区绘制（文字、选区、光标、行号、搜索高亮、着色、滚动条）+ 行级 TextLayout 缓存
   src/text.cpp     文本模型：折行、偏移↔行列、光标定位、撤销栈、着色扫描（手写，不用 regex）
   src/input.cpp    鼠标 / 键盘 / 输入法
   src/shell.cpp    ini 读写、托盘、窗口菜单、编辑器右键菜单、导出、折叠
@@ -112,9 +115,19 @@ win32/
 
 窗口是 `WS_EX_LAYERED` + `UpdateLayeredWindow(ULW_ALPHA)`，每帧画到一张 32 位 DIBSection 上：
 
-1. 整块清零（防止折叠↔展开切换尺寸后旧像素漏进来）
-2. `ID2D1DCRenderTarget->BindDC` → BeginDraw → 按 DIP 坐标绘制（RT 的 DPI 设为系统 DPI，DIP 自动映射到物理像素）
-3. EndDraw → `UpdateLayeredWindow` 整体提交
+1. **背景层**（阴影、卡片底、各条分隔线、搜索框底）画一次后缓存成像素快照，
+   只在主题/透明度/尺寸/DPI 变化时重建（用 FNV 签名 `BackdropSignature()` 判定失效）。
+   下次重绘只需一次 `memcpy` 把快照搬回来——整帧最贵的 5 层近似高斯阴影就被摊平了。
+2. 前景层（文字、选区、光标、高亮、滚动条）直接叠在快照上，因此这一步**不能再 Clear**。
+3. `ID2D1DCRenderTarget->BindDC` → BeginDraw → 按 DIP 坐标绘制（RT 的 DPI 设为系统 DPI，DIP 自动映射到物理像素）
+4. EndDraw → `UpdateLayeredWindow` 整体提交
+
+另外两处关键优化：
+
+- **行级 `IDWriteTextLayout` 缓存**：滚动只改 y 偏移、不改内容，成型结果可复用；
+  因为 layout 的 drawing effect 存的是画刷指针，画刷必须持久（每帧只 `SetColor`，不重建）。
+- **合并重绘**：`RepaintAsync()` 用 `PostMessage` 排队，队列里最多一个重绘请求，
+  所以一次滚 60 格只画最后一帧（实测 60 条消息耗 16 ms）。
 
 代价是 layered window **不能承载任何子窗口控件**——EDIT、RichEdit、Scintilla 都画不出来，
 所以编辑器（含 IME 组合串）是纯自绘的。好处是"背景透出 + 文字实心"这种效果反而只有自绘能做到。
@@ -124,3 +137,6 @@ win32/
 - 数据往返：863 字节 `projects.json` 读入后原样写回（中文、项目 id、activeProjectId、换行全部一致）
 - 200% DPI（192 dpi）：布局按 DIP 等比放大，1 像素细线不发虚
 - 折叠/展开、透明度、主题切换、托盘、导出命名
+- 滚动：400 行文档滚轮、滑块拖动、点槽翻页、滚到顶/底边界都正确，滑块位置与文档位置同步；
+  部分可见的行被裁在正文区内，不会溢到标题栏/状态栏
+- 背景层缓存在主题切换、折叠↔展开时正确失效重建

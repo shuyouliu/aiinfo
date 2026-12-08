@@ -11,6 +11,21 @@ static bool InRect(const D2D1_RECT_F& r, float x, float y)
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 }
 
+// 滚动条命中：0 不在 / 1 滑块上 / 2 滑块上方 / 3 滑块下方
+static int ScrollHit(float x, float y, D2D1_RECT_F* outThumb)
+{
+    if (g_lay.mini) return 0;
+    D2D1_RECT_F track, thumb;
+    if (!DocScrollBarRects(&track, &thumb)) return 0;
+    if (outThumb) *outThumb = thumb;
+
+    // 槽只有 6px，左右各放宽 2px 便于点中
+    if (x < track.left - 2.0f || x > track.right + 2.0f) return 0;
+    if (y < track.top || y > track.bottom) return 0;
+    if (y >= thumb.top && y <= thumb.bottom) return 1;
+    return (y < thumb.top) ? 2 : 3;
+}
+
 static void CopyLineToClipboard(int line)
 {
     if (line < 0 || line >= (int)g_doc.lines.size()) return;
@@ -139,6 +154,27 @@ void OnMouseMove(WPARAM wParam, LPARAM lParam)
     D2D1_POINT_2F p = ToCard((float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam));
     LayoutCompute();
 
+    // 拖动滚动条
+    if (g_ui.scrollDrag)
+    {
+        D2D1_RECT_F track, thumb;
+        if (!DocScrollBarRects(&track, &thumb))
+        {
+            g_ui.scrollDrag = false;
+            ReleaseCapture();
+            return;
+        }
+        float viewH  = track.bottom - track.top;
+        float th     = thumb.bottom - thumb.top;
+        float want   = p.y - g_ui.scrollGrabY;
+        float maxTop = track.bottom - th;
+        if (want < track.top) want = track.top;
+        if (want > maxTop)    want = maxTop;
+        DocScrollToRatio((viewH > th) ? (want - track.top) / (viewH - th) : 0.0f);
+        RepaintAsync();         // 拖动时鼠标消息密集，必须合并
+        return;
+    }
+
     // 拖选
     if (g_ui.selectByDrag && g_ui.focus == kFocusEditor)
     {
@@ -161,10 +197,13 @@ void OnMouseMove(WPARAM wParam, LPARAM lParam)
         DocGutterLineAt(p.y - g_lay.textArea.top, &gutter);
     }
 
+    bool overScroll = ScrollHit(p.x, p.y, nullptr) != 0;
+
     bool changed = false;
     if (g_ui.hoverBtn != btn)        { g_ui.hoverBtn = btn; changed = true; }
     if (g_ui.hoverProj != proj)      { g_ui.hoverProj = proj; changed = true; }
     if (g_ui.hoverGutter != gutter)  { g_ui.hoverGutter = gutter; changed = true; }
+    if (g_ui.hoverScroll != overScroll) { g_ui.hoverScroll = overScroll; changed = true; }
     if (changed) RepaintNow();
 }
 
@@ -292,6 +331,25 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
         return;
     }
 
+    // 滚动条：滑块上按下进入拖动，槽上点击翻页
+    D2D1_RECT_F thumb;
+    int hitScroll = ScrollHit(p.x, p.y, &thumb);
+    if (hitScroll == 1)
+    {
+        g_ui.scrollDrag  = true;
+        g_ui.scrollGrabY = p.y - thumb.top;
+        SetCapture(g_hwnd);
+        RepaintNow();
+        return;
+    }
+    if (hitScroll == 2 || hitScroll == 3)
+    {
+        float viewH = g_lay.textArea.bottom - g_lay.textArea.top;
+        DocScrollBy((hitScroll == 2 ? -1 : 1) * (int)(viewH * 0.9f));
+        RepaintNow();
+        return;
+    }
+
     // 编辑器
     if (InRect(g_lay.editor, p.x, p.y) || InRect(g_lay.textArea, p.x, p.y))
     {
@@ -328,6 +386,12 @@ void OnLButtonUp(WPARAM, LPARAM)
     {
         g_ui.selectByDrag = false;
         ReleaseCapture();
+    }
+    if (g_ui.scrollDrag)
+    {
+        g_ui.scrollDrag = false;
+        ReleaseCapture();
+        RepaintNow();
     }
 }
 
@@ -396,7 +460,8 @@ void OnMouseWheel(WPARAM wParam, LPARAM lParam)
     {
         if (InRect(g_lay.editor, p.x, p.y) || InRect(g_lay.textArea, p.x, p.y))
         {
-            DocScrollBy(-(int)((float)steps * kLineH * 3.0f));
+            // 连续滚轮消息合并，只画最后一帧；滚到顶/底时不再空转重绘
+            if (DocScrollBy(-(int)((float)steps * kLineH * 3.0f))) RepaintAsync();
             return;
         }
         if (InRect(g_lay.list, p.x, p.y))
@@ -406,7 +471,7 @@ void OnMouseWheel(WPARAM wParam, LPARAM lParam)
             g_ui.listScroll -= steps * (int)kRowH * 2;
             if (g_ui.listScroll < 0) g_ui.listScroll = 0;
             if (g_ui.listScroll > maxScroll) g_ui.listScroll = maxScroll;
-            RepaintNow();
+            RepaintAsync();
             return;
         }
         if (InRect(g_lay.title, p.x, p.y))
@@ -530,8 +595,8 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
     case VK_DOWN:   DocMoveLine(1, shift);  RepaintNow(); return 0;
     case VK_HOME:   DocHomeEnd(false, shift); RepaintNow(); return 0;
     case VK_END:    DocHomeEnd(true, shift);  RepaintNow(); return 0;
-    case VK_PRIOR:  DocScrollBy(-(int)((g_lay.textArea.bottom - g_lay.textArea.top) * 0.9f)); return 0;
-    case VK_NEXT:   DocScrollBy((int)((g_lay.textArea.bottom - g_lay.textArea.top) * 0.9f));  return 0;
+    case VK_PRIOR:  DocScrollBy(-(int)((g_lay.textArea.bottom - g_lay.textArea.top) * 0.9f)); RepaintNow(); return 0;
+    case VK_NEXT:   DocScrollBy((int)((g_lay.textArea.bottom - g_lay.textArea.top) * 0.9f));  RepaintNow(); return 0;
     case VK_BACK:   DocBackspace(); RepaintNow(); return 0;
     case VK_DELETE: DocDeleteForward(); RepaintNow(); return 0;
     case VK_RETURN: DocInsert(L"\n"); RepaintNow(); return 0;

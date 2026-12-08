@@ -144,8 +144,13 @@ static void LayoutExpand(Layout& L)
 
     L.editor = D2D1::RectF(kSideW + 1, bodyTop + kHeadH + 6, cardW, bodyBottom);
     L.gutter = D2D1::RectF(L.editor.left, L.editor.top, L.editor.left + kGutterW, L.editor.bottom);
+
+    // 右侧留一条细滚动条，文字区宽度让出槽宽 + 间距
+    const float trackRight = cardW - 4.0f;
+    L.scrollTrack = D2D1::RectF(trackRight - kScrollW, L.editor.top + 3.0f,
+                                trackRight, L.editor.bottom - 3.0f);
     L.textArea = D2D1::RectF(L.gutter.right + kEditorPadL, L.editor.top + kEditorPadT,
-                             cardW - kEditorPadR, L.editor.bottom);
+                             L.scrollTrack.left - kScrollGap, L.editor.bottom);
 
     L.status = D2D1::RectF(0, cardH - kStatusH, cardW, cardH);
     L.statusText = D2D1::RectF(12, L.status.top, cardW - 200, L.status.bottom);
@@ -163,6 +168,7 @@ static void LayoutExpand(Layout& L)
 static void LayoutMini(Layout& L)
 {
     L.card = D2D1::RectF(0, 0, kMiniW, kMiniH);
+    L.scrollTrack = D2D1::RectF(0, 0, 0, 0);
     L.miniDot   = D2D1::RectF(14, kMiniH * 0.5f - 3, 20, kMiniH * 0.5f + 3);
     L.miniBtn   = D2D1::RectF(kMiniW - 34, kMiniH * 0.5f - 13, kMiniW - 8, kMiniH * 0.5f + 13);
     L.miniTime  = D2D1::RectF(L.miniBtn.left - 52, 0, L.miniBtn.left - 6, kMiniH);
@@ -229,8 +235,11 @@ void FillRoundRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& r, float radius, ID
     rt->FillRoundedRectangle(&rr, brush);
 }
 
-// ------------------------------------------------------------------ 各区域
-static void PaintCard(ID2D1RenderTarget* rt)
+// ------------------------------------------------------------------ 背景层（缓存）
+// 只画「不随输入和滚动变化」的像素：阴影、卡片底、边框、各条分隔线、搜索框底。
+// 这里最贵的是 5 层近似高斯阴影（每层都是整张卡片大小的大圆角矩形），
+// 但它只在主题/透明度/尺寸/DPI 变化时才需要重画，缓存成位图后每帧只需一次拷贝。
+void PaintBackdrop(ID2D1RenderTarget* rt)
 {
     const D2D1_RECT_F card = Shift(g_lay.card, g_lay.pad, g_lay.pad);
     const float radius = g_lay.mini ? kRadiusMini : kRadius;
@@ -238,6 +247,7 @@ static void PaintCard(ID2D1RenderTarget* rt)
     if (!g_lay.mini)
     {
         // 柔和阴影：多层近似高斯
+        g_br.shadow->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.048f));
         for (int i = 5; i >= 1; --i)
         {
             float e  = (float)i * 4.2f;
@@ -246,7 +256,6 @@ static void PaintCard(ID2D1RenderTarget* rt)
                 D2D1::RectF(card.left - e, card.top - e + oy,
                             card.right + e, card.bottom + e + oy),
                 radius + e, radius + e);
-            g_br.shadow->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.048f));
             rt->FillRoundedRectangle(&sr, g_br.shadow);
         }
     }
@@ -257,15 +266,44 @@ static void PaintCard(ID2D1RenderTarget* rt)
     g_br.line->SetColor(ColLine());
     D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(card, radius, radius);
     rt->DrawRoundedRectangle(&rr, g_br.line, 1.0f);
+
+    if (g_lay.mini) return;
+
+    const float ox = g_lay.pad, oy = g_lay.pad;
+
+    // 标题栏下边线
+    D2D1_RECT_F titleSep = Shift(D2D1::RectF(0, kTitleH - 1, g_lay.cardW, kTitleH), ox, oy);
+    rt->FillRectangle(&titleSep, g_br.line);
+
+    // 搜索框底
+    g_br.field->SetColor(ColField());
+    FillRoundRect(rt, Shift(g_lay.search, ox, oy), 8.0f, g_br.field);
+
+    // 侧栏右边线
+    D2D1_RECT_F sideSep = Shift(
+        D2D1::RectF(kSideW - 1, g_lay.sidebar.top, kSideW, g_lay.sidebar.bottom), ox, oy);
+    rt->FillRectangle(&sideSep, g_br.line);
+
+    // 编辑器顶部细线
+    D2D1_RECT_F editorTop = Shift(
+        D2D1::RectF(g_lay.editor.left, g_lay.editor.top - 4, g_lay.cardW, g_lay.editor.top - 3), ox, oy);
+    rt->FillRectangle(&editorTop, g_br.line);
+
+    // 行号槽右边线
+    D2D1_RECT_F gutterSep = D2D1::RectF(
+        ox + g_lay.gutter.right - 1, oy + g_lay.gutter.top,
+        ox + g_lay.gutter.right, oy + g_lay.gutter.bottom);
+    rt->FillRectangle(&gutterSep, g_br.line);
+
+    // 状态栏上边线
+    D2D1_RECT_F statusSep = Shift(
+        D2D1::RectF(0, g_lay.status.top, g_lay.cardW, g_lay.status.top + 1), ox, oy);
+    rt->FillRectangle(&statusSep, g_br.line);
 }
 
 static void PaintTitleBar(ID2D1RenderTarget* rt, const std::wstring& clock)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
-
-    D2D1_RECT_F sep = Shift(D2D1::RectF(0, kTitleH - 1, g_lay.cardW, kTitleH), ox, oy);
-    g_br.line->SetColor(ColLine());
-    rt->FillRectangle(&sep, g_br.line);
 
     g_br.faint->SetColor(ColFgFaint());
     DrawTextBox(rt, Shift(D2D1::RectF(14, 0, 120, kTitleH), ox, oy), L"FLOATCLOCK",
@@ -294,9 +332,6 @@ static void PaintSearchBar(ID2D1RenderTarget* rt)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
     const D2D1_RECT_F box = Shift(g_lay.search, ox, oy);
-
-    g_br.field->SetColor(ColField());
-    FillRoundRect(rt, box, 8.0f, g_br.field);
 
     if (g_ui.focus == kFocusSearch)
     {
@@ -378,11 +413,6 @@ static void PaintSearchBar(ID2D1RenderTarget* rt)
 static void PaintSidebar(ID2D1RenderTarget* rt)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
-
-    // 右侧分隔线
-    D2D1_RECT_F sep = Shift(D2D1::RectF(kSideW - 1, g_lay.sidebar.top, kSideW, g_lay.sidebar.bottom), ox, oy);
-    g_br.line->SetColor(ColLine());
-    rt->FillRectangle(&sep, g_br.line);
 
     g_br.faint->SetColor(ColFgFaint());
     DrawTextBox(rt, Shift(D2D1::RectF(14, g_lay.sidebarHead.top, 80, g_lay.sidebarHead.bottom), ox, oy),
@@ -516,21 +546,11 @@ static void PaintContentHead(ID2D1RenderTarget* rt)
     g_br.faint->SetColor(ColFgFaint());
     DrawTextBox(rt, Shift(g_lay.lineCount, ox, oy), lines, g_fmt.ui10, g_br.faint,
                 DWRITE_TEXT_ALIGNMENT_TRAILING, false);
-
-    // 编辑器顶部细线
-    D2D1_RECT_F top = Shift(D2D1::RectF(g_lay.editor.left, g_lay.editor.top - 4,
-                                        g_lay.cardW, g_lay.editor.top - 3), ox, oy);
-    g_br.line->SetColor(ColLine());
-    rt->FillRectangle(&top, g_br.line);
 }
 
 static void PaintStatusBar(ID2D1RenderTarget* rt)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
-
-    D2D1_RECT_F sep = Shift(D2D1::RectF(0, g_lay.status.top, g_lay.cardW, g_lay.status.top + 1), ox, oy);
-    g_br.line->SetColor(ColLine());
-    rt->FillRectangle(&sep, g_br.line);
 
     std::wstring status = g_ui.status;
     if (status.empty())
@@ -617,10 +637,16 @@ static void PaintToast(ID2D1RenderTarget* rt)
 }
 
 // ------------------------------------------------------------------ 主绘制
+// 全量绘制：背景层 + 前景层，两者之间没有依赖
 void PaintCore(ID2D1RenderTarget* rt, const std::wstring& clock)
 {
-    PaintCard(rt);
+    PaintBackdrop(rt);
+    PaintForeground(rt, clock);
+}
 
+// 前景层：文字、选区、光标、搜索高亮、滚动条、提示条 —— 每次滚动/输入都要重画
+void PaintForeground(ID2D1RenderTarget* rt, const std::wstring& clock)
+{
     if (g_lay.mini)
     {
         PaintMini(rt, clock);

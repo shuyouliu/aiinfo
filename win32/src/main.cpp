@@ -9,6 +9,7 @@
 
 #define WM_TRAYICON   (WM_APP + 1)
 #define WM_APP_SHOW   (WM_APP + 2)
+#define WM_APP_REPAINT (WM_APP + 3)
 #define WND_CLASS     L"FloatClockWnd"
 #define WND_TITLE     L"FloatClock"
 #define IDI_APP       101
@@ -41,6 +42,26 @@ static int     g_dibH   = 0;
 
 static bool g_trackingMouse = false;
 
+// 背景层缓存：与 DIB 同尺寸的一份像素快照（阴影 + 卡片底 + 分隔线）
+static std::vector<unsigned char> g_bdCache;
+static unsigned long long         g_bdSig = 0;
+
+// 合并重绘：滚轮一次能收到好几个消息，只让最后一个真正画一帧
+static bool g_paintPosted = false;
+
+// 影响背景层外观的全部输入。任何一项变化都要重画背景层。
+static unsigned long long BackdropSignature()
+{
+    unsigned long long sig = 1469598103934665603ull;
+    auto mix = [&sig](unsigned long long v) { sig ^= v; sig *= 1099511628211ull; };
+    mix((unsigned long long)(unsigned)g_cfg.theme);
+    mix((unsigned long long)(unsigned)g_cfg.opacity);
+    mix((unsigned long long)(unsigned)g_lay.mini);
+    mix((unsigned long long)(unsigned)g_dibW);
+    mix((unsigned long long)(unsigned)g_dibH);
+    return sig;
+}
+
 // ------------------------------------------------------------------ DIB
 void ReleaseDib()
 {
@@ -53,6 +74,7 @@ void ReleaseDib()
     if (g_dib) { DeleteObject(g_dib); g_dib = nullptr; }
     g_dibBits = nullptr;
     g_dibW = g_dibH = 0;
+    g_bdSig = 0;              // 强制重建背景层
 }
 
 static bool EnsureDib(int w, int h)
@@ -86,9 +108,12 @@ static bool EnsureDib(int w, int h)
     return true;
 }
 
+static void ReleaseBrushes();
+
 static bool CreateRenderTarget()
 {
     if (g_rt) { g_rt->Release(); g_rt = nullptr; }
+    ReleaseBrushes();          // 画刷绑定在旧 target 上，必须一起扔掉
     if (!g_d2d) return false;
 
     D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
@@ -105,6 +130,8 @@ static bool CreateRenderTarget()
 }
 
 // ------------------------------------------------------------------ 画刷
+// 画刷只在首次（或 render target 重建后）创建，之后每帧只改颜色。
+// 指针必须保持稳定 —— 文本 layout 里缓存的 drawing effect 存的就是这些指针。
 static bool MakeBrush(ID2D1SolidColorBrush** out)
 {
     *out = nullptr;
@@ -112,25 +139,47 @@ static bool MakeBrush(ID2D1SolidColorBrush** out)
     return SUCCEEDED(g_rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), out)) && *out;
 }
 
-static void CreateBrushes()
+static void ReleaseBrushes()
 {
-    MakeBrush(&g_br.fg);
-    MakeBrush(&g_br.dim);
-    MakeBrush(&g_br.faint);
-    MakeBrush(&g_br.line);
-    MakeBrush(&g_br.hover);
-    MakeBrush(&g_br.active);
-    MakeBrush(&g_br.accent);
-    MakeBrush(&g_br.field);
-    MakeBrush(&g_br.bg);
-    MakeBrush(&g_br.shadow);
-    MakeBrush(&g_br.selBg);
-    MakeBrush(&g_br.hitBg);
-    MakeBrush(&g_br.hitCur);
-    MakeBrush(&g_br.caret);
-    MakeBrush(&g_br.toast);
-    MakeBrush(&g_br.toastTx);
-    for (int i = 1; i <= 4; ++i) MakeBrush(&g_br.arc[i]);
+    PaintTextCacheClear();      // 先扔掉引用画刷的 layout，避免指针悬垂
+
+    ID2D1SolidColorBrush** all[] = {
+        &g_br.fg, &g_br.dim, &g_br.faint, &g_br.line, &g_br.hover, &g_br.active,
+        &g_br.accent, &g_br.field, &g_br.bg, &g_br.shadow, &g_br.selBg,
+        &g_br.hitBg, &g_br.hitCur, &g_br.caret, &g_br.toast, &g_br.toastTx
+    };
+    for (ID2D1SolidColorBrush** p : all)
+    {
+        if (*p) { (*p)->Release(); *p = nullptr; }
+    }
+    for (int i = 1; i <= 4; ++i)
+    {
+        if (g_br.arc[i]) { g_br.arc[i]->Release(); g_br.arc[i] = nullptr; }
+    }
+}
+
+static void EnsureBrushes()
+{
+    if (!g_br.fg)
+    {
+        MakeBrush(&g_br.fg);
+        MakeBrush(&g_br.dim);
+        MakeBrush(&g_br.faint);
+        MakeBrush(&g_br.line);
+        MakeBrush(&g_br.hover);
+        MakeBrush(&g_br.active);
+        MakeBrush(&g_br.accent);
+        MakeBrush(&g_br.field);
+        MakeBrush(&g_br.bg);
+        MakeBrush(&g_br.shadow);
+        MakeBrush(&g_br.selBg);
+        MakeBrush(&g_br.hitBg);
+        MakeBrush(&g_br.hitCur);
+        MakeBrush(&g_br.caret);
+        MakeBrush(&g_br.toast);
+        MakeBrush(&g_br.toastTx);
+        for (int i = 1; i <= 4; ++i) MakeBrush(&g_br.arc[i]);
+    }
 
     if (g_br.fg)      g_br.fg->SetColor(ColFg());
     if (g_br.dim)     g_br.dim->SetColor(ColFgDim());
@@ -151,23 +200,6 @@ static void CreateBrushes()
     }
 }
 
-static void ReleaseBrushes()
-{
-    ID2D1SolidColorBrush** all[] = {
-        &g_br.fg, &g_br.dim, &g_br.faint, &g_br.line, &g_br.hover, &g_br.active,
-        &g_br.accent, &g_br.field, &g_br.bg, &g_br.shadow, &g_br.selBg,
-        &g_br.hitBg, &g_br.hitCur, &g_br.caret, &g_br.toast, &g_br.toastTx
-    };
-    for (ID2D1SolidColorBrush** p : all)
-    {
-        if (*p) { (*p)->Release(); *p = nullptr; }
-    }
-    for (int i = 1; i <= 4; ++i)
-    {
-        if (g_br.arc[i]) { g_br.arc[i]->Release(); g_br.arc[i] = nullptr; }
-    }
-}
-
 // ------------------------------------------------------------------ 绘制
 void Paint()
 {
@@ -181,17 +213,53 @@ void Paint()
 
     RECT rc = { 0, 0, g_dibW, g_dibH };
     g_rt->SetDpi((float)g_dpi, (float)g_dpi);
+
+    const size_t bytes = (size_t)g_dibW * (size_t)g_dibH * 4u;
+    const bool   rebuild = (g_bdCache.size() != bytes) || (g_bdSig != BackdropSignature());
+
+    if (rebuild)
+    {
+        // 背景层：阴影 + 卡片底 + 分隔线。它只在主题/透明度/尺寸/DPI 变化时重画，
+        // 平时整帧最贵的那 5 层大圆角阴影就靠这里一次性摊掉。
+        if (FAILED(g_rt->BindDC(g_memDC, &rc))) return;
+        if (g_dibBits) memset(g_dibBits, 0, bytes);
+
+        g_rt->BeginDraw();
+        g_rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+        g_rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        g_rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+        EnsureBrushes();
+        if (!g_br.fg) { g_rt->EndDraw(); return; }
+
+        PaintBackdrop(g_rt);
+
+        HRESULT hrBd = g_rt->EndDraw();
+
+        if (hrBd == D2DERR_RECREATE_TARGET)
+        {
+            if (g_rt) { g_rt->Release(); g_rt = nullptr; }
+            ReleaseBrushes();
+            return;
+        }
+        if (FAILED(hrBd)) return;
+
+        g_bdCache.assign(static_cast<unsigned char*>(g_dibBits),
+                         static_cast<unsigned char*>(g_dibBits) + bytes);
+        g_bdSig = BackdropSignature();
+    }
+    else if (g_dibBits)
+    {
+        memcpy(g_dibBits, g_bdCache.data(), bytes);
+    }
+
+    // 前景层：文字、选区、光标、高亮、滚动条。直接叠在背景快照上，所以这里不能再 Clear。
     if (FAILED(g_rt->BindDC(g_memDC, &rc))) return;
-
-    // 先整块清零：折叠/展开切换过尺寸后，旧像素不能漏到下一帧
-    if (g_dibBits) memset(g_dibBits, 0, (size_t)g_dibW * (size_t)g_dibH * 4u);
-
     g_rt->BeginDraw();
-    g_rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
     g_rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     g_rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
-    CreateBrushes();
+    EnsureBrushes();
     if (!g_br.fg)
     {
         g_rt->EndDraw();
@@ -204,14 +272,14 @@ void Paint()
     _snwprintf(clock, 16, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond);
     clock[15] = L'\0';
 
-    PaintCore(g_rt, clock);
+    PaintForeground(g_rt, clock);
 
     HRESULT hr = g_rt->EndDraw();
-    ReleaseBrushes();
 
     if (hr == D2DERR_RECREATE_TARGET)
     {
         if (g_rt) { g_rt->Release(); g_rt = nullptr; }
+        ReleaseBrushes();
         return;
     }
     if (FAILED(hr))
@@ -236,6 +304,14 @@ void RepaintNow()
 {
     if (!g_hwnd) return;
     Paint();
+}
+
+// 合并重绘：一次滚轮会连发好几个消息，这里保证队列里最多排一个重绘请求
+void RepaintAsync()
+{
+    if (!g_hwnd || g_paintPosted) return;
+    g_paintPosted = true;
+    PostMessageW(g_hwnd, WM_APP_REPAINT, 0, 0);
 }
 
 void InvalidateAll()
@@ -352,6 +428,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         g_ui.hoverBtn    = kBtnNone;
         g_ui.hoverProj   = -1;
         g_ui.hoverGutter = -1;
+        g_ui.hoverScroll = false;
         RepaintNow();
         return 0;
 
@@ -461,6 +538,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             ShowWindow(g_hwnd, SW_SHOWNOACTIVATE);
             SetForegroundWindow(hwnd);
         }
+        return 0;
+
+    case WM_APP_REPAINT:
+        g_paintPosted = false;
+        Paint();
         return 0;
 
     case WM_APP_SHOW:

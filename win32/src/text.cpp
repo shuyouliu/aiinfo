@@ -212,6 +212,7 @@ void DocEnsureLayout(float width)
     if (width < 40.0f) width = 40.0f;
     if (fabsf(width - g_doc.layoutW) < 0.5f && !g_doc.vlines.empty()) return;
 
+    PaintTextCacheClear();     // 视觉行全变了，按行缓存的 TextLayout 索引已失效
     g_doc.layoutW = width;
     g_doc.vlines.clear();
     g_doc.vtop.clear();
@@ -579,14 +580,62 @@ void DocHomeEnd(bool end, bool extend)
 }
 
 // ------------------------------------------------------------------ 滚动
-void DocScrollBy(int delta)
+// 滚动上限：内容高 + 8 的底部留白
+static int DocMaxScroll()
 {
     float viewH = g_lay.textArea.bottom - g_lay.textArea.top;
-    int maxScroll = (int)std::max(0.0f, g_doc.contentH - viewH + 8.0f);
-    g_doc.scrollY += delta;
-    if (g_doc.scrollY < 0) g_doc.scrollY = 0;
-    if (g_doc.scrollY > maxScroll) g_doc.scrollY = maxScroll;
+    return (int)std::max(0.0f, g_doc.contentH - viewH + 8.0f);
+}
+
+// 返回是否真的动了。滚到顶/底后继续滚返回 false，调用方据此跳过重绘
+bool DocScrollTo(int y)
+{
+    int maxScroll = DocMaxScroll();
+    if (y < 0) y = 0;
+    if (y > maxScroll) y = maxScroll;
+    if (y == g_doc.scrollY) return false;
+    g_doc.scrollY = y;
     g_ui.needRepaint = true;
+    return true;
+}
+
+bool DocScrollBy(int delta)
+{
+    return DocScrollTo(g_doc.scrollY + delta);
+}
+
+// 按 0..1 的比例定位（拖动滚动条滑块用）
+void DocScrollToRatio(float ratio)
+{
+    if (ratio < 0.0f) ratio = 0.0f;
+    if (ratio > 1.0f) ratio = 1.0f;
+    DocScrollTo((int)((float)DocMaxScroll() * ratio + 0.5f));
+}
+
+// 滚动条几何（卡片坐标 DIP）。滑块高度按视口占比，最短 kScrollMinH
+bool DocScrollBarRects(D2D1_RECT_F* track, D2D1_RECT_F* thumb)
+{
+    const D2D1_RECT_F& t = g_lay.scrollTrack;
+    float viewH = t.bottom - t.top;
+    int maxScroll = DocMaxScroll();
+    if (viewH < 4.0f || maxScroll <= 0) return false;
+
+    if (track) *track = t;
+
+    float th = viewH * viewH / ((float)maxScroll + viewH);
+    if (th < kScrollMinH) th = kScrollMinH;
+    if (th > viewH) th = viewH;
+
+    float ratio = (float)g_doc.scrollY / (float)maxScroll;
+    if (ratio < 0.0f) ratio = 0.0f;
+    if (ratio > 1.0f) ratio = 1.0f;
+
+    if (thumb)
+    {
+        float top = t.top + ratio * (viewH - th);
+        *thumb = D2D1::RectF(t.left, top, t.right, top + th);
+    }
+    return true;
 }
 
 // 光标所在视觉行的索引
