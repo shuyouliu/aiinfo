@@ -1,0 +1,583 @@
+// FloatClock - 外壳：配置持久化、托盘、菜单、折叠与窗口布局
+#include "common.h"
+#include <shellapi.h>   // Shell_NotifyIcon / ShellExecute / NOTIFYICONDATA
+#include <cstdio>
+#include <cwchar>
+
+// ------------------------------------------------------------------ 菜单命令
+enum : UINT {
+    IDM_TOPMOST   = 2001,
+    IDM_THROUGH   = 2002,
+    IDM_COLLAPSE  = 2003,
+    IDM_THEME_DARK  = 2010,
+    IDM_THEME_LIGHT = 2011,
+    IDM_OPA_BASE  = 2030,      // 2030.. -> 35/50/65/80/90/100
+    IDM_EXPORT_ONE = 2040,
+    IDM_EXPORT_ALL = 2041,
+    IDM_RESET      = 2050,
+    IDM_AUTOSTART  = 2060,
+    IDM_EXIT       = 2090,
+
+    IDM_ED_COPY_SEL  = 3001,
+    IDM_ED_COPY_LINE = 3002,
+    IDM_ED_COPY_PARA = 3003,
+    IDM_ED_OPEN_LINK = 3004,
+    IDM_ED_SEL_LINE  = 3005,
+    IDM_ED_SEL_PARA  = 3006,
+    IDM_ED_SEL_ALL   = 3007
+};
+
+static const int kOpacities[] = { 35, 50, 65, 80, 90, 100 };
+static const int kOpacityCount = 6;
+
+// ------------------------------------------------------------------ ini
+static bool FileExists(const wchar_t* path)
+{
+    DWORD attr = GetFileAttributesW(path);
+    return attr != INVALID_FILE_ATTRIBUTES;
+}
+
+// ini 是否本来就存在（决定要不要搬 Electron 的 config.json）
+static bool s_iniExisted = false;
+
+static void ResolveIniPath()
+{
+    wchar_t exe[MAX_PATH] = { 0 };
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    wchar_t* slash = wcsrchr(exe, L'\\');
+    if (slash) *slash = L'\0';
+
+    wchar_t candidate[MAX_PATH];
+    _snwprintf(candidate, MAX_PATH, L"%s\\floatclock.ini", exe);
+    candidate[MAX_PATH - 1] = L'\0';
+
+    // 必须在 OPEN_ALWAYS 之前取，否则文件已被自己创建，永远判定为「已存在」
+    s_iniExisted = FileExists(candidate);
+
+    HANDLE h = CreateFileW(candidate, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(h);
+        lstrcpynW(g_ini, candidate, MAX_PATH);
+        return;
+    }
+
+    wchar_t appdata[MAX_PATH] = { 0 };
+    GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+    wchar_t dir[MAX_PATH];
+    _snwprintf(dir, MAX_PATH, L"%s\\FloatClock", appdata);
+    dir[MAX_PATH - 1] = L'\0';
+    CreateDirectoryW(dir, nullptr);
+    _snwprintf(g_ini, MAX_PATH, L"%s\\floatclock.ini", dir);
+    g_ini[MAX_PATH - 1] = L'\0';
+}
+
+static int IniInt(const wchar_t* key, int def)
+{
+    wchar_t buf[64] = { 0 };
+    GetPrivateProfileStringW(L"settings", key, L"", buf, 64, g_ini);
+    if (!buf[0]) return def;
+    return _wtoi(buf);
+}
+
+static void IniSet(const wchar_t* key, int value)
+{
+    wchar_t buf[32];
+    _snwprintf(buf, 32, L"%d", value);
+    buf[31] = L'\0';
+    WritePrivateProfileStringW(L"settings", key, buf, g_ini);
+}
+
+// 首次运行时尝试搬一份 Electron 版的 config.json，避免位置/主题突变
+static void ImportLegacyConfig()
+{
+    wchar_t appdata[MAX_PATH] = { 0 };
+    GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+    std::wstring path = std::wstring(appdata) + L"\\FloatClock\\config.json";
+    if (!FileExists(path.c_str())) return;
+
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+
+    char buf[4096] = { 0 };
+    DWORD read = 0;
+    ReadFile(h, buf, sizeof(buf) - 1, &read, nullptr);
+    CloseHandle(h);
+
+    JsonValue root;
+    if (!JsonParse(Utf8ToWide(std::string(buf, read)), &root) || root.type != JsonValue::Obj) return;
+
+    if (const JsonValue* v = root.Get(L"alwaysOnTop"))
+    {
+        if (v->type == JsonValue::Bool) g_cfg.topMost = v->b;
+    }
+    if (const JsonValue* v = root.Get(L"clickThrough"))
+    {
+        if (v->type == JsonValue::Bool) g_cfg.clickThrough = v->b;
+    }
+    if (const JsonValue* v = root.Get(L"collapsed"))
+    {
+        if (v->type == JsonValue::Bool) g_cfg.collapsed = v->b;
+    }
+    if (const JsonValue* v = root.Get(L"autoStart"))
+    {
+        if (v->type == JsonValue::Bool) g_cfg.autoStart = v->b ? 1 : 0;
+    }
+    if (const JsonValue* v = root.Get(L"theme"))
+    {
+        if (v->type == JsonValue::Str && v->str == L"light") g_cfg.theme = 1;
+    }
+    if (const JsonValue* v = root.Get(L"opacity"))
+    {
+        if (v->type == JsonValue::Num)
+        {
+            double p = v->num * 100.0;
+            if (p >= 20.0 && p <= 100.0) g_cfg.opacity = (int)(p + 0.5);
+        }
+    }
+    if (const JsonValue* v = root.Get(L"x"))
+    {
+        if (v->type == JsonValue::Num) g_cfg.x = (int)v->num;
+    }
+    if (const JsonValue* v = root.Get(L"y"))
+    {
+        if (v->type == JsonValue::Num) g_cfg.y = (int)v->num;
+    }
+}
+
+void LoadConfigNow()
+{
+    ResolveIniPath();
+    bool fresh = !s_iniExisted;
+
+    g_cfg.topMost      = IniInt(L"TopMost", 1) != 0;
+    g_cfg.clickThrough = IniInt(L"ClickThrough", 0) != 0;
+    g_cfg.collapsed    = IniInt(L"Collapsed", 0) != 0;
+    g_cfg.theme        = IniInt(L"Theme", 0);
+    g_cfg.opacity      = IniInt(L"Opacity", 92);
+    g_cfg.autoStart    = IniInt(L"AutoStart", 0);
+    g_cfg.x            = IniInt(L"X", INT_MIN);
+    g_cfg.y            = IniInt(L"Y", INT_MIN);
+
+    if (fresh)
+    {
+        ImportLegacyConfig();
+        SaveConfigNow();
+    }
+
+    if (g_cfg.opacity < 25) g_cfg.opacity = 25;
+    if (g_cfg.opacity > 100) g_cfg.opacity = 100;
+    if (g_cfg.theme != 1) g_cfg.theme = 0;
+}
+
+void SaveConfigNow()
+{
+    IniSet(L"TopMost", g_cfg.topMost ? 1 : 0);
+    IniSet(L"ClickThrough", g_cfg.clickThrough ? 1 : 0);
+    IniSet(L"Collapsed", g_cfg.collapsed ? 1 : 0);
+    IniSet(L"Theme", g_cfg.theme);
+    IniSet(L"Opacity", g_cfg.opacity);
+    IniSet(L"AutoStart", g_cfg.autoStart);
+    IniSet(L"X", g_cfg.x);
+    IniSet(L"Y", g_cfg.y);
+}
+
+// ------------------------------------------------------------------ 自启
+static const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const wchar_t* kRunVal = L"FloatClock";
+
+static bool IsAutoStart()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+    wchar_t buf[MAX_PATH * 2] = { 0 };
+    DWORD size = sizeof(buf);
+    DWORD type = 0;
+    LSTATUS st = RegQueryValueExW(key, kRunVal, nullptr, &type, (LPBYTE)buf, &size);
+    RegCloseKey(key);
+    return st == ERROR_SUCCESS;
+}
+
+static void SetAutoStart(bool on)
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) return;
+    if (on)
+    {
+        wchar_t exe[MAX_PATH] = { 0 };
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring cmd = L"\"";
+        cmd += exe;
+        cmd += L"\"";
+        RegSetValueExW(key, kRunVal, 0, REG_SZ, (const BYTE*)cmd.c_str(),
+                       (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
+    }
+    else
+    {
+        RegDeleteValueW(key, kRunVal);
+    }
+    RegCloseKey(key);
+}
+
+// ------------------------------------------------------------------ 托盘
+static bool g_trayAdded = false;
+
+void AddTrayIcon()
+{
+    NOTIFYICONDATAW nid;
+    ZeroMemory(&nid, sizeof(nid));
+    nid.cbSize           = sizeof(NOTIFYICONDATAW);
+    nid.hWnd             = g_hwnd;
+    nid.uID              = 1;
+    nid.uFlags           = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+    nid.uCallbackMessage = WM_APP + 1;
+    nid.uVersion         = NOTIFYICON_VERSION_4;
+
+    HICON icon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+    if (!icon) icon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(101), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
+    if (!icon) icon = LoadIconW(g_hInst, MAKEINTRESOURCEW(101));
+    if (!icon) icon = LoadIconW(nullptr, IDI_APPLICATION);
+    nid.hIcon = icon;
+
+    lstrcpynW(nid.szTip, L"FloatClock 项目信息", 64);
+    Shell_NotifyIconW(NIM_ADD, &nid);
+    g_trayAdded = true;
+}
+
+void RemoveTrayIcon()
+{
+    if (!g_trayAdded) return;
+    NOTIFYICONDATAW nid;
+    ZeroMemory(&nid, sizeof(nid));
+    nid.cbSize = sizeof(NOTIFYICONDATAW);
+    nid.hWnd   = g_hwnd;
+    nid.uID    = 1;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    g_trayAdded = false;
+}
+
+// ------------------------------------------------------------------ 折叠 / 布局
+static void DefaultPosition(int* x, int* y)
+{
+    RECT work = { 0, 0, 1440, 900 };
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    int w = (int)g_lay.winW, h = (int)g_lay.winH;
+    *x = work.right - w - (int)(40 * g_s);
+    *y = work.top + (int)(40 * g_s);
+    if (*x < work.left) *x = work.left;
+    if (*y < work.top)  *y = work.top;
+}
+
+void LAYOUT_ApplyToWindow(bool reposition)
+{
+    RECT old = { 0, 0, 0, 0 };
+    if (g_hwnd) GetWindowRect(g_hwnd, &old);
+
+    LayoutCompute();
+
+    if (!g_hwnd) return;
+
+    int x, y;
+    if (reposition)
+    {
+        x = g_cfg.x;
+        y = g_cfg.y;
+        if (x == INT_MIN || y == INT_MIN)
+        {
+            DefaultPosition(&x, &y);
+            g_cfg.x = x;
+            g_cfg.y = y;
+        }
+    }
+    else
+    {
+        x = old.left;
+        y = old.top;
+    }
+
+    ReleaseDib();
+    SetWindowPos(g_hwnd, g_cfg.topMost ? HWND_TOPMOST : HWND_NOTOPMOST,
+                 x, y, (int)g_lay.winW, (int)g_lay.winH,
+                 SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    RepaintNow();
+}
+
+void ToggleCollapsed(bool collapsed)
+{
+    if (g_cfg.collapsed == collapsed) return;
+    g_cfg.collapsed = collapsed;
+    LAYOUT_ApplyToWindow(false);
+    SaveConfigNow();
+}
+
+// ------------------------------------------------------------------ 窗口菜单
+static void TryEnableDarkMenus()
+{
+    HMODULE ux = LoadLibraryW(L"uxtheme.dll");
+    if (!ux) return;
+    typedef int (WINAPI *SetPreferredAppModeFn)(int);
+    SetPreferredAppModeFn setMode = (SetPreferredAppModeFn)GetProcAddress(ux, MAKEINTRESOURCEA(135));
+    if (setMode) setMode(g_cfg.theme == 1 ? 3 : 2);   // 3 = AllowDark, 2 = ForceDark
+    typedef void (WINAPI *FlushMenuThemesFn)();
+    FlushMenuThemesFn flush = (FlushMenuThemesFn)GetProcAddress(ux, MAKEINTRESOURCEA(136));
+    if (flush) flush();
+}
+
+static void DoExportImpl(bool all)
+{
+    if (all)
+    {
+        wchar_t stamp[64];
+        GetStamp(stamp, 64);
+        std::wstring name = L"floatclock-";
+        for (const wchar_t* p = stamp; *p; ++p)
+        {
+            if (*p == L':' || *p == L' ') name += L'-';
+            else                          name += *p;
+        }
+        if (ExportTextDialog(name + L".txt", AllToText()))
+        {
+            UiSetToast(L"已导出全部项目");
+        }
+    }
+    else
+    {
+        Project* p = ActiveProject();
+        if (!p) return;
+        if (ExportTextDialog(SafeFileName(p->name) + L".txt", ProjectToText(*p)))
+        {
+            UiSetToast(L"已导出 " + SafeFileName(p->name) + L".txt");
+        }
+    }
+}
+
+void DoExport(bool all)
+{
+    DoExportImpl(all);
+}
+
+void ShowWindowMenu()
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+
+    AppendMenuW(menu, MF_STRING | (g_cfg.topMost ? MF_CHECKED : 0), IDM_TOPMOST, L"始终置顶");
+    AppendMenuW(menu, MF_STRING | (g_cfg.clickThrough ? MF_CHECKED : 0), IDM_THROUGH, L"鼠标穿透（不挡点击）");
+    AppendMenuW(menu, MF_STRING | (g_cfg.collapsed ? MF_CHECKED : 0), IDM_COLLAPSE, L"折叠为小条");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    HMENU theme = CreatePopupMenu();
+    AppendMenuW(theme, MF_STRING | (g_cfg.theme == 0 ? MF_CHECKED : 0), IDM_THEME_DARK, L"深色");
+    AppendMenuW(theme, MF_STRING | (g_cfg.theme == 1 ? MF_CHECKED : 0), IDM_THEME_LIGHT, L"浅色");
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)theme, L"配色");
+
+    HMENU opa = CreatePopupMenu();
+    for (int i = 0; i < kOpacityCount; ++i)
+    {
+        wchar_t label[16];
+        _snwprintf(label, 16, L"%d%%", kOpacities[i]);
+        label[15] = L'\0';
+        AppendMenuW(opa, MF_STRING | (g_cfg.opacity == kOpacities[i] ? MF_CHECKED : 0),
+                    IDM_OPA_BASE + i, label);
+    }
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)opa, L"不透明度");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    AppendMenuW(menu, MF_STRING, IDM_EXPORT_ONE, L"导出当前项目为 txt");
+    AppendMenuW(menu, MF_STRING, IDM_EXPORT_ALL, L"导出全部项目");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_RESET, L"回到右上角");
+    AppendMenuW(menu, MF_STRING | (IsAutoStart() ? MF_CHECKED : 0), IDM_AUTOSTART, L"开机自动启动");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_EXIT, L"退出");
+
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(g_hwnd);
+    UINT cmd = TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+                                pt.x, pt.y, g_hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(g_hwnd, WM_NULL, 0, 0);
+
+    if (cmd >= IDM_OPA_BASE && cmd < IDM_OPA_BASE + kOpacityCount)
+    {
+        g_cfg.opacity = kOpacities[cmd - IDM_OPA_BASE];
+        SaveConfigNow();
+        RepaintNow();
+        return;
+    }
+
+    switch (cmd)
+    {
+    case IDM_TOPMOST:
+        g_cfg.topMost = !g_cfg.topMost;
+        SetWindowPos(g_hwnd, g_cfg.topMost ? HWND_TOPMOST : HWND_NOTOPMOST,
+                     0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SaveConfigNow();
+        break;
+    case IDM_THROUGH:
+        g_cfg.clickThrough = !g_cfg.clickThrough;
+        ApplyClickThrough();
+        SaveConfigNow();
+        break;
+    case IDM_COLLAPSE:
+        ToggleCollapsed(!g_cfg.collapsed);
+        break;
+    case IDM_THEME_DARK:
+        g_cfg.theme = 0;
+        TryEnableDarkMenus();
+        SaveConfigNow();
+        RepaintNow();
+        break;
+    case IDM_THEME_LIGHT:
+        g_cfg.theme = 1;
+        TryEnableDarkMenus();
+        SaveConfigNow();
+        RepaintNow();
+        break;
+    case IDM_EXPORT_ONE:
+        DoExportImpl(false);
+        break;
+    case IDM_EXPORT_ALL:
+        DoExportImpl(true);
+        break;
+    case IDM_RESET:
+    {
+        int x, y;
+        DefaultPosition(&x, &y);
+        g_cfg.x = x;
+        g_cfg.y = y;
+        SetWindowPos(g_hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SaveConfigNow();
+        break;
+    }
+    case IDM_AUTOSTART:
+        SetAutoStart(!IsAutoStart());
+        g_cfg.autoStart = IsAutoStart() ? 1 : 0;
+        SaveConfigNow();
+        break;
+    case IDM_EXIT:
+        DestroyWindow(g_hwnd);
+        break;
+    default:
+        break;
+    }
+}
+
+// ------------------------------------------------------------------ 编辑器右键菜单
+static void ParagraphText(int line, std::wstring* out)
+{
+    int f = 0, l = 0;
+    out->clear();
+    if (!DocParagraphRange(line, &f, &l)) return;
+    for (int i = f; i <= l; ++i)
+    {
+        if (i > f) *out += L'\n';
+        *out += g_doc.lines[i];
+    }
+}
+
+static void CopyToClipboard(const std::wstring& text)
+{
+    if (text.empty()) return;
+    if (!OpenClipboard(g_hwnd)) return;
+    EmptyClipboard();
+    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (mem)
+    {
+        void* dst = GlobalLock(mem);
+        if (dst)
+        {
+            memcpy(dst, text.c_str(), bytes);
+            GlobalUnlock(mem);
+            SetClipboardData(CF_UNICODETEXT, mem);
+        }
+        else
+        {
+            GlobalFree(mem);
+        }
+    }
+    CloseClipboard();
+}
+
+void ShowEditorMenu(float x, float y)
+{
+    int line = 0;
+    size_t pos = DocPosAtPoint(x - g_lay.textArea.left,
+                               y - g_lay.textArea.top, &line);
+    g_doc.caret = pos;
+
+    std::wstring selected = DocSelectedText();
+    std::wstring lineText = (line >= 0 && line < (int)g_doc.lines.size()) ? g_doc.lines[line] : L"";
+    std::wstring para;
+    ParagraphText(line, &para);
+
+    // 链接：取该行里第一个 http(s) 地址
+    std::wstring link;
+    size_t p = lineText.find(L"http://");
+    if (p == std::wstring::npos) p = lineText.find(L"https://");
+    if (p != std::wstring::npos)
+    {
+        size_t e = p;
+        while (e < lineText.size() && !iswspace((wint_t)lineText[e]) &&
+               lineText[e] != L'"' && lineText[e] != L'\'' && lineText[e] != L'<')
+        {
+            ++e;
+        }
+        link = lineText.substr(p, e - p);
+    }
+
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | (selected.empty() ? MF_GRAYED : 0), IDM_ED_COPY_SEL, L"复制选中");
+    AppendMenuW(menu, MF_STRING | (TrimStr(lineText).empty() ? MF_GRAYED : 0), IDM_ED_COPY_LINE, L"复制本行");
+    AppendMenuW(menu, MF_STRING | (TrimStr(para).empty() ? MF_GRAYED : 0), IDM_ED_COPY_PARA, L"复制本段");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (link.empty() ? MF_GRAYED : 0), IDM_ED_OPEN_LINK, L"打开链接");
+    AppendMenuW(menu, MF_STRING | (lineText.empty() ? MF_GRAYED : 0), IDM_ED_SEL_LINE, L"选中整行");
+    AppendMenuW(menu, MF_STRING | (TrimStr(para).empty() ? MF_GRAYED : 0), IDM_ED_SEL_PARA, L"选中整段");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_ED_SEL_ALL, L"全选");
+
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(g_hwnd);
+    UINT cmd = TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+                                pt.x, pt.y, g_hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(g_hwnd, WM_NULL, 0, 0);
+
+    switch (cmd)
+    {
+    case IDM_ED_COPY_SEL:
+        CopyToClipboard(selected);
+        UiSetToast(L"已复制选中");
+        break;
+    case IDM_ED_COPY_LINE:
+        CopyToClipboard(lineText);
+        UiSetToast(L"已复制本行");
+        break;
+    case IDM_ED_COPY_PARA:
+        CopyToClipboard(para);
+        UiSetToast(L"已复制本段");
+        break;
+    case IDM_ED_OPEN_LINK:
+        if (!link.empty()) ShellExecuteW(nullptr, L"open", link.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    case IDM_ED_SEL_LINE:
+        DocSelectLine(line);
+        break;
+    case IDM_ED_SEL_PARA:
+        DocSelectParagraph(line);
+        break;
+    case IDM_ED_SEL_ALL:
+        g_ui.focus = kFocusEditor;
+        DocSelectAll();
+        break;
+    default:
+        break;
+    }
+    RepaintNow();
+}

@@ -1,0 +1,140 @@
+// FloatClock - 交互层：命中测试、搜索、提示条
+#include "common.h"
+#include <algorithm>
+#include <cwctype>
+
+// ------------------------------------------------------------------ 提示
+void UiSetToast(const std::wstring& text)
+{
+    g_ui.toast      = text;
+    g_ui.toastUntil = GetTickCount() + 1400;
+    if (g_hwnd) SetTimer(g_hwnd, 1, 200, nullptr);
+    RepaintNow();
+}
+
+void UiSetStatus(const std::wstring& text)
+{
+    g_ui.status      = text;
+    g_ui.statusUntil = GetTickCount() + 1600;
+    if (g_hwnd) SetTimer(g_hwnd, 1, 200, nullptr);
+    RepaintNow();
+}
+
+// ------------------------------------------------------------------ 命中测试
+int UiProjectRowAt(float x, float y, int* index)
+{
+    if (index) *index = -1;
+    if (g_lay.mini) return -1;
+    if (x < g_lay.list.left || x > g_lay.list.right) return -1;
+    if (y < g_lay.list.top || y > g_lay.list.bottom) return -1;
+
+    float rel = y - g_lay.list.top + (float)g_ui.listScroll;
+    int i = (int)(rel / kRowH);
+    if (i < 0 || i >= (int)g_store.projects.size()) return -1;
+    if (index) *index = i;
+    return i;
+}
+
+int UiButtonAt(float x, float y)
+{
+    auto in = [&](const D2D1_RECT_F& r) {
+        return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    };
+
+    if (g_lay.mini)
+    {
+        return in(g_lay.miniBtn) ? kBtnExpand : kBtnNone;
+    }
+
+    if (in(g_lay.btnMenu))     return kBtnMenu;
+    if (in(g_lay.btnCollapse)) return kBtnCollapse;
+    if (in(g_lay.btnScope))    return kBtnScope;
+    if (in(g_lay.btnNew))      return kBtnNewProject;
+    if (in(g_lay.btnCopyAll))  return kBtnCopyAll;
+    if (in(g_lay.btnExportOne)) return kBtnExportOne;
+    if (in(g_lay.btnExportAll)) return kBtnExportAll;
+    return kBtnNone;
+}
+
+// ------------------------------------------------------------------ 搜索
+static std::wstring ToLower(const std::wstring& s)
+{
+    std::wstring out = s;
+    for (wchar_t& c : out) c = (wchar_t)towlower((wint_t)c);
+    return out;
+}
+
+static void ScanHits(const std::wstring& body, const std::wstring& needle,
+                     std::vector<std::pair<size_t, size_t>>* out)
+{
+    if (needle.empty() || body.empty()) return;
+    std::wstring hay = ToLower(body);
+    std::wstring low = ToLower(needle);
+
+    size_t pos = 0;
+    while (pos + low.size() <= hay.size())
+    {
+        size_t hit = hay.find(low, pos);
+        if (hit == std::wstring::npos) break;
+        out->push_back({ hit, hit + low.size() });
+        pos = hit + low.size();
+    }
+}
+
+int MatchCountOf(const std::wstring& body, const std::wstring& needle)
+{
+    std::vector<std::pair<size_t, size_t>> tmp;
+    ScanHits(body, needle, &tmp);
+    return (int)tmp.size();
+}
+
+void UiSearchRun()
+{
+    std::wstring query = g_search.edit.text;
+    g_search.matches.clear();
+    g_search.index = -1;
+    g_search.query = query;
+
+    if (!TrimStr(query).empty())
+    {
+        Project* p = ActiveProject();
+        if (p) ScanHits(p->text, query, &g_search.matches);
+    }
+
+    g_ui.needRepaint = true;
+    RepaintNow();
+}
+
+void UiGotoMatch(int index)
+{
+    if (g_search.matches.empty()) return;
+    int count = (int)g_search.matches.size();
+    int real = ((index % count) + count) % count;
+    g_search.index = real;
+
+    size_t from = g_search.matches[real].first;
+    size_t to   = g_search.matches[real].second;
+    g_doc.anchor = from;
+    g_doc.caret  = to;
+    DocEnsureCaretVisible();
+    g_ui.needRepaint = true;
+    RepaintNow();
+}
+
+void UiSearchStep(int dir)
+{
+    if (g_search.matches.empty()) return;
+    int next = (g_search.index < 0) ? 0 : g_search.index + dir;
+    UiGotoMatch(next);
+}
+
+void UiSearchClear()
+{
+    g_search.edit.text.clear();
+    g_search.edit.caret = 0;
+    g_search.matches.clear();
+    g_search.index = -1;
+    g_search.query.clear();
+    g_ui.needRepaint = true;
+    RepaintNow();
+}
