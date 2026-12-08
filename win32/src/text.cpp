@@ -150,6 +150,8 @@ static void AfterEdit()
     g_doc.layoutW = -1.0f;
     InvalidateArcs();
     g_ui.needRepaint = true;
+    // 内容变了：写回当前页，并挂上 120ms 防抖落盘（历史也在这里排上队）
+    StoreMarkDirty();
 }
 
 void DocSetText(const std::wstring& text, bool keepCaret)

@@ -39,6 +39,9 @@ constexpr float kScrollW    = 6.0f;     // 滚动条槽宽
 constexpr float kScrollGap  = 3.0f;     // 滚动条与文字区的间距
 constexpr float kScrollMinH = 24.0f;    // 滑块最小高度
 constexpr float kScrollWide = 10.0f;    // 悬停/拖动时滑块加宽的宽度
+constexpr float kPageBarH   = 26.0f;    // 页签栏高度
+constexpr float kPageTabMin = 52.0f;    // 页签最小宽
+constexpr float kPageTabMax = 150.0f;   // 页签最大宽
 constexpr float kFontSize   = 12.0f;
 constexpr float kLineH      = 19.5f;    // 12px * 1.62
 constexpr float kGutterSize = 10.0f;
@@ -70,19 +73,29 @@ struct Config {
     int  autoStart    = 0;
     int  x            = INT_MIN;
     int  y            = INT_MIN;
+    std::wstring dataDir;               // 运行期解析出的数据目录，不写进 ini
 };
 
 // ------------------------------------------------------------------ 数据
-struct Project {
+// 一个项目下有多页，每页一份独立文本。v2 的单 text 在加载时升级成名为「默认」的一页。
+struct DocPage {
     std::wstring id;
     std::wstring name;
     std::wstring text;
     long long    updatedAt = 0;
 };
 
+struct Project {
+    std::wstring id;
+    std::wstring name;
+    std::vector<DocPage> pages;
+    long long    updatedAt = 0;
+};
+
 struct Store {
-    int                  version = 2;
-    std::wstring         activeId;
+    int                  version = 3;
+    std::wstring         activeId;      // 当前项目
+    std::wstring         activePageId;  // 当前页
     std::vector<Project> projects;
 };
 
@@ -144,13 +157,14 @@ struct SearchState {
 };
 
 // ------------------------------------------------------------------ 界面状态
-enum FocusKind { kFocusNone = 0, kFocusSearch, kFocusName, kFocusEditor };
+enum FocusKind { kFocusNone = 0, kFocusSearch, kFocusName, kFocusEditor, kFocusPageName };
 
 enum ButtonId {
     kBtnNone = 0,
     kBtnMenu, kBtnCollapse, kBtnExpand,
     kBtnScope, kBtnNewProject,
     kBtnCopyAll, kBtnExportOne, kBtnExportAll,
+    kBtnAddPage,
     kBtnCount
 };
 
@@ -159,6 +173,7 @@ struct UiState {
     int       hoverProj  = -1;
     int       hoverGutter = -1;
     int       hoverBtn   = kBtnNone;
+    int       hoverPage  = -1;
     int       listScroll = 0;
 
     bool      dragging   = false;
@@ -178,6 +193,10 @@ struct UiState {
     bool      hoverScroll  = false;
     bool      scrollDrag   = false;
     float     scrollGrabY  = 0.0f;      // 按下点相对滑块顶边的偏移
+
+    // 页签
+    float     pageScroll   = 0.0f;      // 页签栏横向滚动量（DIP）
+    bool      pageDrag     = false;     // 正在拖动页签条（暂未做排序，保留给后续）
 };
 
 // ------------------------------------------------------------------ 全局
@@ -192,6 +211,7 @@ extern TextDoc   g_doc;
 extern SearchState g_search;
 extern UiState   g_ui;
 extern SimpleEdit  g_nameEdit;
+extern SimpleEdit  g_pageEdit;   // 页签名就地编辑
 
 extern ID2D1Factory*        g_d2d;
 extern IDWriteFactory*      g_dw;
@@ -225,22 +245,71 @@ std::wstring TrimStr(const std::wstring& s);
 std::wstring FormatInt(long long v);
 void         GetStamp(wchar_t* buf, int cch);      // 2026-12-08 14:30
 int          LineCountOf(const std::wstring& text); // 非空行数
+long long    NowMs();
+
+// 文件（UTF-8，写盘走 .tmp + 原子替换）
+bool      FileExists(const std::wstring& path);
+long long FileSizeOf(const std::wstring& path);
+bool      FileReadText(const std::wstring& path, std::wstring* out);
+bool      FileWriteText(const std::wstring& path, const std::wstring& text, bool bom);
+bool      FileAppendText(const std::wstring& path, const std::wstring& text);
 
 // ------------------------------------------------------------------ 数据层（store.cpp）
 void         StoreLoad();
 void         StoreSaveNow();
-void         StoreSaveAsync();
+void         StoreSaveAsync();       // 120ms 防抖
+void         StoreSyncActiveText();  // 编辑器内容写回当前页
+void         StoreMarkDirty();       // StoreSyncActiveText + 防抖保存 + 标记历史待写入入
 Project*     ActiveProject();
 Project*     FindProject(const std::wstring& id);
 void         StoreSelect(const std::wstring& id);
 void         StoreAddProject();
 void         StoreDeleteProject(const std::wstring& id);
+void         StoreDuplicateProject(const std::wstring& id);
+void         StoreRenameProject(const std::wstring& id, const std::wstring& name);
 void         StoreRenameActive(const std::wstring& name);
 std::wstring ActiveNameOr(const wchar_t* fallback);
+
+// 页
+DocPage*     FindPage(Project* p, const std::wstring& id);
+DocPage*     ActivePage();
+int          PageIndexOf(const std::wstring& id);
+void         StoreSelectPage(const std::wstring& id);
+void         StoreAddPage();
+void         StoreDeletePage(const std::wstring& id);
+void         StoreRenamePage(const std::wstring& id, const std::wstring& name);
+void         StoreMovePage(const std::wstring& id, int dir);
+
+// 数据目录：默认 <exe 目录>\data，可用 datadir.txt 改到任意位置
+std::wstring StoreDir();
+std::wstring HistoryDir();
+std::wstring StorePathOf();
+bool         SetStoreDir(const std::wstring& dir, bool moveFiles);
+bool         PickStoreDir();                   // 弹文件夹选择框并迁移
+
 std::wstring ProjectToText(const Project& p);
 std::wstring AllToText();
 std::wstring SafeFileName(const std::wstring& s);
 bool         ExportTextDialog(const std::wstring& suggest, const std::wstring& body);
+
+// ------------------------------------------------------------------ 修改历史（history.cpp）
+struct HistEntry {
+    long long    t = 0;            // 记录时间（毫秒）
+    std::wstring text;
+};
+void         HistoryInit();                       // 建 history 目录
+void         HistoryTouch();                      // 内容变了，等下一个整分钟记一条
+void         HistoryTick();                       // 定时器里调：到点才真正落盘
+void         HistoryFlush();                      // 退出前把待写的快照落盘
+void         HistoryLoad(const std::wstring& projectId, const std::wstring& pageId,
+                         std::vector<HistEntry>* out);
+void         HistoryCapture(bool force);          // 立即记一条（force 忽略分钟节流）
+void         HistoryShowForActive();              // 打开历史窗口
+void         HistoryClearForActive();
+long long    HistoryBytesTotal();
+void         HistoryWindowClose();
+bool         g_histWndAlive();
+void         HistoryRefresh();
 
 // ------------------------------------------------------------------ 编辑区（text.cpp）
 std::wstring DocGetText();
@@ -309,6 +378,11 @@ struct Layout {
     D2D1_RECT_F sidebar{}, sidebarHead{}, btnNew{};
     D2D1_RECT_F list{};
     D2D1_RECT_F contentHead{}, nameBox{}, lineCount{};
+    D2D1_RECT_F pageBar{}, btnAddPage{};
+    float pageScrollMax = 0.0f;            // 页签超出可视宽度时能滚多远
+    std::vector<D2D1_RECT_F> pageTabs;     // 页签矩形（卡片坐标）
+    std::vector<std::wstring> pageLabels;  // 页签上显示的名字（可被省略号截断）
+    std::vector<std::wstring> pageIds;     // 与 pageTabs 一一对应的页 id
     D2D1_RECT_F editor{}, gutter{}, textArea{};
     D2D1_RECT_F scrollTrack{};          // 滚动条槽（卡片坐标）
     D2D1_RECT_F status{}, statusText{}, btnCopyAll{}, btnExportOne{}, btnExportAll{};
@@ -375,6 +449,7 @@ void   RepaintAsync();   // 合并到队列尾部，连续滚轮只画一帧
 // ui.cpp
 int    UiProjectRowAt(float x, float y, int* index);
 int    UiButtonAt(float x, float y);
+int    UiPageTabAt(float x, float y);       // 页签索引，命中「+」返回 -2，都不中 -1
 void   UiSetToast(const std::wstring& text);
 void   UiSetStatus(const std::wstring& text);
 void   UiSearchRun();
@@ -385,6 +460,8 @@ void   UiGotoMatch(int index);
 // main.cpp
 void   ShowWindowMenu();
 void   ShowEditorMenu(float x, float y);   // 卡片坐标
+void   ShowPageMenu(int tabIndex);
+void   ShowProjectMenu(int index);
 void   ToggleCollapsed(bool collapsed);
 void   SaveConfigNow();
 void   LoadConfigNow();

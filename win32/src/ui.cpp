@@ -53,7 +53,25 @@ int UiButtonAt(float x, float y)
     if (in(g_lay.btnCopyAll))  return kBtnCopyAll;
     if (in(g_lay.btnExportOne)) return kBtnExportOne;
     if (in(g_lay.btnExportAll)) return kBtnExportAll;
+    if (in(g_lay.btnAddPage))  return kBtnAddPage;
     return kBtnNone;
+}
+
+// 命中页签返回索引，命中末尾「+」返回 -2，都不中 -1
+int UiPageTabAt(float x, float y)
+{
+    if (g_lay.mini) return -1;
+    if (y < g_lay.pageBar.top || y > g_lay.pageBar.bottom) return -1;
+    if (x < g_lay.pageBar.left || x > g_lay.pageBar.right) return -1;
+
+    if (x >= g_lay.btnAddPage.left && x <= g_lay.btnAddPage.right) return -2;
+
+    for (size_t i = 0; i < g_lay.pageTabs.size(); ++i)
+    {
+        const D2D1_RECT_F& r = g_lay.pageTabs[i];
+        if (x >= r.left && x <= r.right) return (int)i;
+    }
+    return -1;
 }
 
 // ------------------------------------------------------------------ 搜索
@@ -97,8 +115,9 @@ void UiSearchRun()
 
     if (!TrimStr(query).empty())
     {
-        Project* p = ActiveProject();
-        if (p) ScanHits(p->text, query, &g_search.matches);
+        // 搜索范围只算当前页
+        std::wstring body = DocGetText();
+        if (!body.empty()) ScanHits(body, query, &g_search.matches);
     }
 
     g_ui.needRepaint = true;

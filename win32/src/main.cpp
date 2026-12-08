@@ -25,6 +25,7 @@ TextDoc      g_doc;
 SearchState  g_search;
 UiState      g_ui;
 SimpleEdit   g_nameEdit;
+SimpleEdit   g_pageEdit;
 
 ID2D1Factory*        g_d2d = nullptr;
 IDWriteFactory*      g_dw  = nullptr;
@@ -500,12 +501,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 g_ui.status.clear();
                 need = true;
             }
+            // 历史每分钟最多一条：有改动就等整分钟
+            HistoryTick();
             if (need) RepaintNow();
             return 0;
         }
         if (wParam == 2)
         {
             KillTimer(hwnd, 2);
+            StoreSyncActiveText();
             StoreSaveNow();
             UiSetStatus(L"已保存");
             return 0;
@@ -553,6 +557,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_DESTROY:
         KillTimer(hwnd, 1);
         KillTimer(hwnd, 2);
+        HistoryWindowClose();
+        StoreSyncActiveText();
+        HistoryFlush();
         StoreSaveNow();
         SaveConfigNow();
         RemoveTrayIcon();
@@ -611,14 +618,19 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 
     PaintRebuildFonts();
 
-    // 数据：项目 + 当前文本
+    // 数据：项目 + 当前页文本
     StoreLoad();
     {
-        Project* p = ActiveProject();
-        DocSetText(p ? p->text : L"");
+        DocPage* g = ActivePage();
+        DocSetText(g ? g->text : L"");
     }
     g_nameEdit.text  = ActiveNameOr(L"");
     g_nameEdit.caret = (int)g_nameEdit.text.size();
+    {
+        DocPage* g = ActivePage();
+        g_pageEdit.text  = g ? g->name : L"";
+        g_pageEdit.caret = (int)g_pageEdit.text.size();
+    }
 
     WNDCLASSEXW wc;
     ZeroMemory(&wc, sizeof(wc));

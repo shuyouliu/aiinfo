@@ -8,9 +8,15 @@ win32/obj/
 
 # ---- 运行时生成 ----
 win32/bin/floatclock.ini
+win32/bin/datadir.txt
+win32/bin/data/
+win32/shots/
 *.log
 
 # ---- 系统 ----
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ---- IDE ----
+.idea/

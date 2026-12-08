@@ -199,11 +199,15 @@ void OnMouseMove(WPARAM wParam, LPARAM lParam)
 
     bool overScroll = ScrollHit(p.x, p.y, nullptr) != 0;
 
+    int pageTab = UiPageTabAt(p.x, p.y);
+    if (pageTab < 0) pageTab = -1;
+
     bool changed = false;
     if (g_ui.hoverBtn != btn)        { g_ui.hoverBtn = btn; changed = true; }
     if (g_ui.hoverProj != proj)      { g_ui.hoverProj = proj; changed = true; }
     if (g_ui.hoverGutter != gutter)  { g_ui.hoverGutter = gutter; changed = true; }
     if (g_ui.hoverScroll != overScroll) { g_ui.hoverScroll = overScroll; changed = true; }
+    if (g_ui.hoverPage != pageTab)   { g_ui.hoverPage = pageTab; changed = true; }
     if (changed) RepaintNow();
 }
 
@@ -229,40 +233,31 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
             UiSetToast(g_search.scopeAll ? L"范围：全部项目，左栏显示命中数" : L"范围：当前项目");
             break;
         case kBtnNewProject:  StoreAddProject(); break;
+        case kBtnAddPage:     StoreAddPage(); break;
         case kBtnCopyAll:
         {
-            Project* proj = ActiveProject();
-            if (!proj || TrimStr(proj->text).empty())
+            std::wstring body = DocGetText();
+            if (TrimStr(body).empty())
             {
-                UiSetToast(L"当前项目还是空的");
+                UiSetToast(L"当前页还是空的");
+                break;
             }
-            else
+            if (!OpenClipboard(g_hwnd)) break;
+            EmptyClipboard();
+            size_t bytes = (body.size() + 1) * sizeof(wchar_t);
+            HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if (mem)
             {
-                g_doc.caret = 0;
-                g_doc.caret = 0;
-                size_t saveAnchor = g_doc.anchor;
-                size_t saveCaret  = g_doc.caret;
-                DocSelectAll();
-                std::wstring all = DocSelectedText();
-                g_doc.anchor = saveAnchor;
-                g_doc.caret  = saveCaret;
-                if (!OpenClipboard(g_hwnd)) break;
-                EmptyClipboard();
-                size_t bytes = (all.size() + 1) * sizeof(wchar_t);
-                HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-                if (mem)
+                void* dst = GlobalLock(mem);
+                if (dst)
                 {
-                    void* dst = GlobalLock(mem);
-                    if (dst)
-                    {
-                        memcpy(dst, all.c_str(), bytes);
-                        GlobalUnlock(mem);
-                        SetClipboardData(CF_UNICODETEXT, mem);
-                    }
+                    memcpy(dst, body.c_str(), bytes);
+                    GlobalUnlock(mem);
+                    SetClipboardData(CF_UNICODETEXT, mem);
                 }
-                CloseClipboard();
-                UiSetToast(L"已复制整个项目");
             }
+            CloseClipboard();
+            UiSetToast(L"已复制当前页全文");
             break;
         }
         case kBtnExportOne:   DoExport(false); break;
@@ -308,6 +303,20 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
         g_nameEdit.caret = (int)g_nameEdit.text.size();
         g_nameEdit.active = true;
         RepaintNow();
+        return;
+    }
+
+    // 页签
+    int tab = UiPageTabAt(p.x, p.y);
+    if (tab == -2)
+    {
+        StoreAddPage();
+        return;
+    }
+    if (tab >= 0 && tab < (int)g_lay.pageIds.size())
+    {
+        g_ui.focus = kFocusEditor;
+        StoreSelectPage(g_lay.pageIds[(size_t)tab]);
         return;
     }
 
@@ -401,6 +410,24 @@ void OnLButtonDblClk(WPARAM wParam, LPARAM lParam)
     D2D1_POINT_2F p = ToCard((float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam));
     if (g_lay.mini) { StartWindowDrag(); return; }
 
+    // 双击页签 → 就地改名
+    int tab = UiPageTabAt(p.x, p.y);
+    if (tab >= 0 && tab < (int)g_lay.pageIds.size())
+    {
+        Project* proj = ActiveProject();
+        DocPage* g = FindPage(proj, g_lay.pageIds[(size_t)tab]);
+        if (g)
+        {
+            if (g->id != g_store.activePageId) StoreSelectPage(g->id);
+            g_pageEdit.text   = g->name;
+            g_pageEdit.caret  = (int)g_pageEdit.text.size();
+            g_pageEdit.active = true;
+            g_ui.focus        = kFocusPageName;
+            RepaintNow();
+        }
+        return;
+    }
+
     if (!InRect(g_lay.editor, p.x, p.y) && !InRect(g_lay.textArea, p.x, p.y)) return;
 
     g_ui.focus = kFocusEditor;
@@ -438,10 +465,29 @@ void OnRButtonUp(WPARAM, LPARAM lParam)
     LayoutCompute();
     D2D1_POINT_2F p = ToCard((float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam));
 
-    if (!g_lay.mini && (InRect(g_lay.editor, p.x, p.y) || InRect(g_lay.textArea, p.x, p.y)))
+    if (!g_lay.mini)
     {
-        ShowEditorMenu(p.x, p.y);
-        return;
+        // 页签右键：新建 / 重命名 / 删除 / 左右移
+        int tab = UiPageTabAt(p.x, p.y);
+        if (tab >= 0 && tab < (int)g_lay.pageIds.size())
+        {
+            ShowPageMenu(tab);
+            return;
+        }
+
+        // 项目行右键：重命名 / 删除 / 复制
+        int index = -1;
+        if (UiProjectRowAt(p.x, p.y, &index) >= 0)
+        {
+            ShowProjectMenu(index);
+            return;
+        }
+
+        if (InRect(g_lay.editor, p.x, p.y) || InRect(g_lay.textArea, p.x, p.y))
+        {
+            ShowEditorMenu(p.x, p.y);
+            return;
+        }
     }
     ShowWindowMenu();
 }
@@ -471,6 +517,15 @@ void OnMouseWheel(WPARAM wParam, LPARAM lParam)
             g_ui.listScroll -= steps * (int)kRowH * 2;
             if (g_ui.listScroll < 0) g_ui.listScroll = 0;
             if (g_ui.listScroll > maxScroll) g_ui.listScroll = maxScroll;
+            RepaintAsync();
+            return;
+        }
+        if (InRect(g_lay.pageBar, p.x, p.y) && g_lay.pageScrollMax > 0.0f)
+        {
+            // 页签放不下时，滚轮横向滚
+            g_ui.pageScroll -= (float)steps * 44.0f;
+            if (g_ui.pageScroll < 0.0f) g_ui.pageScroll = 0.0f;
+            if (g_ui.pageScroll > g_lay.pageScrollMax) g_ui.pageScroll = g_lay.pageScrollMax;
             RepaintAsync();
             return;
         }
@@ -572,6 +627,44 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
         return 0;
     }
 
+    if (g_ui.focus == kFocusPageName)
+    {
+        switch (wParam)
+        {
+        case VK_RETURN:
+        {
+            DocPage* g = ActivePage();
+            StoreRenamePage(g ? g->id : std::wstring(), g_pageEdit.text);
+            g_ui.focus = kFocusEditor;
+            RepaintNow();
+            return 0;
+        }
+        case VK_ESCAPE:
+        {
+            DocPage* g = ActivePage();
+            g_pageEdit.text  = g ? g->name : L"";
+            g_pageEdit.caret = (int)g_pageEdit.text.size();
+            g_ui.focus = kFocusEditor;
+            RepaintNow();
+            return 0;
+        }
+        case VK_BACK:
+            SimpleEditBack(g_pageEdit);
+            RepaintNow();
+            return 0;
+        case VK_DELETE:
+            SimpleEditDelete(g_pageEdit);
+            RepaintNow();
+            return 0;
+        case VK_LEFT:  MoveSimpleCaret(g_pageEdit, -1); RepaintNow(); return 0;
+        case VK_RIGHT: MoveSimpleCaret(g_pageEdit, 1);  RepaintNow(); return 0;
+        case VK_HOME:  g_pageEdit.caret = 0; RepaintNow(); return 0;
+        case VK_END:   g_pageEdit.caret = (int)g_pageEdit.text.size(); RepaintNow(); return 0;
+        default: break;
+        }
+        return 0;
+    }
+
     // 编辑区
     if (ctrl)
     {
@@ -626,6 +719,13 @@ void OnChar(WPARAM wParam)
         RepaintNow();
         return;
     }
+    if (g_ui.focus == kFocusPageName)
+    {
+        if (ch == L'\n') return;
+        SimpleEditInsert(g_pageEdit, std::wstring(1, ch));
+        RepaintNow();
+        return;
+    }
     if (g_ui.focus == kFocusEditor)
     {
         if (ch == L'\r') ch = L'\n';
@@ -660,6 +760,7 @@ void OnImeComposition(LPARAM lParam)
             if (g_ui.focus == kFocusEditor)      DocInsert(result);
             else if (g_ui.focus == kFocusSearch) { SimpleEditInsert(g_search.edit, result); UiSearchRun(); }
             else if (g_ui.focus == kFocusName)   SimpleEditInsert(g_nameEdit, result);
+            else if (g_ui.focus == kFocusPageName) SimpleEditInsert(g_pageEdit, result);
 
             RepaintNow();
         }

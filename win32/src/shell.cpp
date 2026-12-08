@@ -16,6 +16,10 @@ enum : UINT {
     IDM_EXPORT_ALL = 2041,
     IDM_RESET      = 2050,
     IDM_AUTOSTART  = 2060,
+    IDM_HISTORY       = 2070,
+    IDM_HISTORY_CLEAR = 2071,
+    IDM_DATADIR       = 2072,
+    IDM_DATADIR_OPEN  = 2073,
     IDM_EXIT       = 2090,
 
     IDM_ED_COPY_SEL  = 3001,
@@ -24,7 +28,17 @@ enum : UINT {
     IDM_ED_OPEN_LINK = 3004,
     IDM_ED_SEL_LINE  = 3005,
     IDM_ED_SEL_PARA  = 3006,
-    IDM_ED_SEL_ALL   = 3007
+    IDM_ED_SEL_ALL   = 3007,
+
+    IDM_PAGE_NEW     = 4001,
+    IDM_PAGE_RENAME  = 4002,
+    IDM_PAGE_DELETE  = 4003,
+    IDM_PAGE_LEFT    = 4004,
+    IDM_PAGE_RIGHT   = 4005,
+
+    IDM_PROJ_RENAME  = 4101,
+    IDM_PROJ_DUP     = 4102,
+    IDM_PROJ_DELETE  = 4103
 };
 
 static const int kOpacities[] = { 35, 50, 65, 80, 90, 100 };
@@ -327,6 +341,7 @@ static void TryEnableDarkMenus()
 
 static void DoExportImpl(bool all)
 {
+    StoreSyncActiveText();   // 导出前把编辑器里的最新内容并进数据
     if (all)
     {
         wchar_t stamp[64];
@@ -384,6 +399,27 @@ void ShowWindowMenu()
     }
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)opa, L"不透明度");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    {
+        wchar_t histLabel[256];
+        _snwprintf(histLabel, 256, L"修改历史…（%lld KB）", (long long)(HistoryBytesTotal() / 1024));
+        histLabel[255] = L'\0';
+        AppendMenuW(menu, MF_STRING, IDM_HISTORY, histLabel);
+    }
+    AppendMenuW(menu, MF_STRING, IDM_HISTORY_CLEAR, L"清空本页历史");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    HMENU data = CreatePopupMenu();
+    {
+        wchar_t pathLabel[MAX_PATH + 16];
+        _snwprintf(pathLabel, MAX_PATH + 16, L"当前位置：%s", StoreDir().c_str());
+        pathLabel[MAX_PATH + 15] = L'\0';
+        AppendMenuW(data, MF_STRING | MF_GRAYED, 0, pathLabel);
+    }
+    AppendMenuW(data, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(data, MF_STRING, IDM_DATADIR, L"更改位置…");
+    AppendMenuW(data, MF_STRING, IDM_DATADIR_OPEN, L"在资源管理器中打开");
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)data, L"数据目录");
 
     AppendMenuW(menu, MF_STRING, IDM_EXPORT_ONE, L"导出当前项目为 txt");
     AppendMenuW(menu, MF_STRING, IDM_EXPORT_ALL, L"导出全部项目");
@@ -443,6 +479,30 @@ void ShowWindowMenu()
     case IDM_EXPORT_ALL:
         DoExportImpl(true);
         break;
+    case IDM_HISTORY:
+        HistoryShowForActive();
+        break;
+    case IDM_HISTORY_CLEAR:
+        HistoryClearForActive();
+        break;
+    case IDM_DATADIR:
+        if (PickStoreDir())
+        {
+            // 目录变了，重新读一遍，别让界面和数据对不上
+            StoreLoad();
+            Project* p = ActiveProject();
+            DocSetText(ActivePage() ? ActivePage()->text : L"");
+            UiSearchRun();
+            if (p) UiSetToast(L"数据已搬到新位置");
+            RepaintNow();
+        }
+        break;
+    case IDM_DATADIR_OPEN:
+    {
+        std::wstring dir = StoreDir();
+        ShellExecuteW(g_hwnd, L"open", L"explorer.exe", dir.c_str(), nullptr, SW_SHOWNORMAL);
+        break;
+    }
     case IDM_RESET:
     {
         int x, y;
@@ -580,4 +640,102 @@ void ShowEditorMenu(float x, float y)
         break;
     }
     RepaintNow();
+}
+
+// ------------------------------------------------------------------ 页签右键菜单
+static UINT TrackMenuAtCursor(HMENU menu)
+{
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(g_hwnd);
+    UINT cmd = TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+                                pt.x, pt.y, g_hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(g_hwnd, WM_NULL, 0, 0);
+    return cmd;
+}
+
+void ShowPageMenu(int tabIndex)
+{
+    Project* p = ActiveProject();
+    if (!p || tabIndex < 0 || tabIndex >= (int)g_lay.pageIds.size()) return;
+
+    std::wstring pageId = g_lay.pageIds[(size_t)tabIndex];
+    DocPage* page = FindPage(p, pageId);
+    if (!page) return;
+
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, IDM_PAGE_NEW, L"新建页");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_PAGE_RENAME, L"重命名本页");
+    AppendMenuW(menu, MF_STRING | (p->pages.size() <= 1 ? MF_GRAYED : 0), IDM_PAGE_DELETE, L"删除本页");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (tabIndex == 0 ? MF_GRAYED : 0), IDM_PAGE_LEFT, L"左移");
+    AppendMenuW(menu, MF_STRING | (tabIndex + 1 >= (int)p->pages.size() ? MF_GRAYED : 0),
+                IDM_PAGE_RIGHT, L"右移");
+
+    switch (TrackMenuAtCursor(menu))
+    {
+    case IDM_PAGE_NEW:
+        StoreAddPage();
+        break;
+    case IDM_PAGE_RENAME:
+    {
+        if (g_store.activePageId != page->id) StoreSelectPage(page->id);
+        DocPage* now = ActivePage();
+        g_pageEdit.text   = now ? now->name : L"";
+        g_pageEdit.caret  = (int)g_pageEdit.text.size();
+        g_pageEdit.active = true;
+        g_ui.focus        = kFocusPageName;
+        RepaintNow();
+        break;
+    }
+    case IDM_PAGE_DELETE:
+        StoreDeletePage(page->id);
+        break;
+    case IDM_PAGE_LEFT:
+        StoreMovePage(page->id, -1);
+        break;
+    case IDM_PAGE_RIGHT:
+        StoreMovePage(page->id, 1);
+        break;
+    default:
+        break;
+    }
+}
+
+// ------------------------------------------------------------------ 项目行右键菜单
+void ShowProjectMenu(int index)
+{
+    if (index < 0 || index >= (int)g_store.projects.size()) return;
+    std::wstring id = g_store.projects[(size_t)index].id;
+
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, IDM_PROJ_RENAME, L"重命名");
+    AppendMenuW(menu, MF_STRING, IDM_PROJ_DUP, L"复制为副本");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (g_store.projects.size() <= 1 ? MF_GRAYED : 0),
+                IDM_PROJ_DELETE, L"删除项目");
+
+    switch (TrackMenuAtCursor(menu))
+    {
+    case IDM_PROJ_RENAME:
+    {
+        if (g_store.activeId != id) StoreSelect(id);
+        g_nameEdit.text   = ActiveNameOr(L"");
+        g_nameEdit.caret  = (int)g_nameEdit.text.size();
+        g_nameEdit.active = true;
+        g_ui.focus        = kFocusName;
+        RepaintNow();
+        break;
+    }
+    case IDM_PROJ_DUP:
+        StoreDuplicateProject(id);
+        break;
+    case IDM_PROJ_DELETE:
+        StoreDeleteProject(id);
+        break;
+    default:
+        break;
+    }
 }

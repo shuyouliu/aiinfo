@@ -86,6 +86,7 @@ $flags = @(
     '-limm32',
     '-lcomdlg32',
     '-lshell32',
+    '-luxtheme',
     '-luser32',
     '-lgdi32',
     '-lole32',

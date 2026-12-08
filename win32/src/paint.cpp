@@ -106,6 +106,103 @@ void PaintRebuildFonts()
     MetricsInit();
 }
 
+// 页签宽度估算：按字符宽度累加即可，不需要精确排版
+static float TextWidthApprox(const std::wstring& s)
+{
+    float w = 0.0f;
+    for (wchar_t c : s) w += CharAdvPublic(c);
+    return w;
+}
+
+// 项目总行数（所有页相加）
+static int ProjectLines(const Project& p)
+{
+    int n = 0;
+    for (const DocPage& g : p.pages) n += LineCountOf(g.text);
+    return n;
+}
+
+// 结束加省略号，塞进 maxW
+static std::wstring FitLabel(const std::wstring& name, float maxW)
+{
+    if (TextWidthApprox(name) <= maxW) return name;
+    std::wstring out;
+    float w = 0.0f;
+    const float ell = CharAdvPublic(L'.') * 3.0f;
+    for (wchar_t c : name)
+    {
+        float cw = CharAdvPublic(c);
+        if (w + cw + ell > maxW) break;
+        out.push_back(c);
+        w += cw;
+    }
+    out += L"...";
+    return out;
+}
+
+// 页签几何：先按名字长度给理想宽度，放不下就等比压缩，再放不下就允许横向滚动
+static void LayoutPageTabs(Layout& L)
+{
+    L.pageTabs.clear();
+    L.pageLabels.clear();
+    L.pageIds.clear();
+    L.pageScrollMax = 0.0f;
+
+    Project* p = ActiveProject();
+    if (!p || p->pages.empty()) return;
+
+    L.btnAddPage = D2D1::RectF(L.pageBar.right - 26, L.pageBar.top + 3,
+                               L.pageBar.right - 8, L.pageBar.bottom - 3);
+
+    const float left  = L.pageBar.left + 10;
+    const float avail = L.btnAddPage.left - 6 - left;
+    const float gap   = 3.0f;
+
+    std::vector<float> ideal;
+    float total = 0.0f;
+    for (const DocPage& g : p->pages)
+    {
+        float tw = TextWidthApprox(g.name) + 20.0f;
+        if (tw < kPageTabMin) tw = kPageTabMin;
+        if (tw > kPageTabMax) tw = kPageTabMax;
+        ideal.push_back(tw);
+        total += tw + gap;
+    }
+    if (!ideal.empty()) total -= gap;
+
+    bool scroll = false;
+    float scale = 1.0f;
+    if (total > avail)
+    {
+        scale = avail / total;
+        // 压到 40 以下就没法看了，改成横向滚动
+        if (kPageTabMin * scale < 40.0f) { scroll = true; scale = 1.0f; }
+    }
+
+    if (!scroll)
+    {
+        L.pageScrollMax = 0.0f;
+        g_ui.pageScroll = 0.0f;
+    }
+    else
+    {
+        L.pageScrollMax = total - avail;
+        if (g_ui.pageScroll > L.pageScrollMax) g_ui.pageScroll = L.pageScrollMax;
+        if (g_ui.pageScroll < 0.0f) g_ui.pageScroll = 0.0f;
+    }
+
+    float x = left - g_ui.pageScroll;
+    for (size_t i = 0; i < p->pages.size(); ++i)
+    {
+        float tw = ideal[i] * scale;
+        D2D1_RECT_F r = D2D1::RectF(x, L.pageBar.top + 2, x + tw, L.pageBar.bottom - 2);
+        L.pageTabs.push_back(r);
+        L.pageLabels.push_back(FitLabel(p->pages[i].name, tw - 16.0f));
+        L.pageIds.push_back(p->pages[i].id);
+        x += tw + gap;
+    }
+}
+
 // ------------------------------------------------------------------ 布局
 static void LayoutExpand(Layout& L)
 {
@@ -142,7 +239,11 @@ static void LayoutExpand(Layout& L)
     L.lineCount = D2D1::RectF(cardW - 72, bodyTop, cardW - 12, bodyTop + kHeadH);
     L.nameBox = D2D1::RectF(kSideW + 14, bodyTop, L.lineCount.left - 8, bodyTop + kHeadH);
 
-    L.editor = D2D1::RectF(kSideW + 1, bodyTop + kHeadH + 6, cardW, bodyBottom);
+    // 页签栏夹在项目名和正文之间
+    L.pageBar = D2D1::RectF(kSideW, bodyTop + kHeadH, cardW, bodyTop + kHeadH + kPageBarH);
+    LayoutPageTabs(L);
+
+    L.editor = D2D1::RectF(kSideW + 1, L.pageBar.bottom + 5, cardW, bodyBottom);
     L.gutter = D2D1::RectF(L.editor.left, L.editor.top, L.editor.left + kGutterW, L.editor.bottom);
 
     // 右侧留一条细滚动条，文字区宽度让出槽宽 + 间距
@@ -481,14 +582,17 @@ static void PaintSidebar(ID2D1RenderTarget* rt)
         {
             int hits = 0;
             std::wstring needle = TrimStr(g_search.edit.text);
-            const std::wstring& body = p.text;
             if (!needle.empty())
             {
-                size_t pos = 0;
-                while ((pos = body.find(needle, pos)) != std::wstring::npos)
+                // 一个项目有多个页，命中数按所有页累计
+                for (const DocPage& page : p.pages)
                 {
-                    ++hits;
-                    pos += needle.size();
+                    size_t pos = 0;
+                    while ((pos = page.text.find(needle, pos)) != std::wstring::npos)
+                    {
+                        ++hits;
+                        pos += needle.size();
+                    }
                 }
             }
             countText = FormatInt(hits);
@@ -506,7 +610,7 @@ static void PaintSidebar(ID2D1RenderTarget* rt)
         }
         else
         {
-            countText = FormatInt(LineCountOf(p.text));
+            countText = FormatInt(ProjectLines(p));
             g_br.faint->SetColor(ColFgFaint());
             DrawTextBox(rt, D2D1::RectF(row.right - 28, row.top, row.right - 6, row.bottom),
                         countText, g_fmt.ui10, g_br.faint, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
@@ -546,6 +650,91 @@ static void PaintContentHead(ID2D1RenderTarget* rt)
     g_br.faint->SetColor(ColFgFaint());
     DrawTextBox(rt, Shift(g_lay.lineCount, ox, oy), lines, g_fmt.ui10, g_br.faint,
                 DWRITE_TEXT_ALIGNMENT_TRAILING, false);
+}
+
+// 页签名编辑时只显示光标左边能塞下的那一截（像个输入框）
+static int TailFitIndex(const std::wstring& text, int caret, float availW)
+{
+    if (caret > (int)text.size()) caret = (int)text.size();
+    float w = 0.0f;
+    int i = caret;
+    while (i > 0)
+    {
+        float cw = CharAdvPublic(text[(size_t)(i - 1)]);
+        if (w + cw > availW) break;
+        w += cw;
+        --i;
+    }
+    return i;
+}
+
+static void PaintPageBar(ID2D1RenderTarget* rt)
+{
+    const float ox = g_lay.pad, oy = g_lay.pad;
+    Project* p = ActiveProject();
+    if (!p || g_lay.pageTabs.empty()) return;
+
+    rt->PushAxisAlignedClip(Shift(g_lay.pageBar, ox, oy), D2D1_ANTIALIAS_MODE_ALIASED);
+
+    for (size_t i = 0; i < g_lay.pageTabs.size(); ++i)
+    {
+        bool active = (g_lay.pageIds[i] == g_store.activePageId);
+        bool hover  = (g_ui.hoverPage == (int)i) && !active;
+        D2D1_RECT_F r = Shift(g_lay.pageTabs[i], ox, oy);
+
+        if (active)
+        {
+            g_br.hover->SetColor(ColHover());
+            FillRoundRect(rt, r, 6.0f, g_br.hover);
+            g_br.accent->SetColor(ColAccent());
+            D2D1_RECT_F bar = D2D1::RectF(r.left + 8, r.bottom - 2.0f, r.right - 8, r.bottom);
+            rt->FillRectangle(&bar, g_br.accent);
+        }
+        else if (hover)
+        {
+            g_br.field->SetColor(ColField());
+            FillRoundRect(rt, r, 6.0f, g_br.field);
+        }
+
+        ID2D1SolidColorBrush* brush = active ? g_br.fg : g_br.dim;
+        brush->SetColor(active ? ColFg() : ColFgDim());
+
+        if (active && g_ui.focus == kFocusPageName)
+        {
+            float availW = (r.right - r.left) - 12.0f;
+            int caret = g_pageEdit.caret;
+            int from  = TailFitIndex(g_pageEdit.text, caret, availW);
+            std::wstring show = g_pageEdit.text.substr((size_t)from, (size_t)(caret - from));
+
+            float x = r.left + 6.0f;
+            if (!show.empty())
+            {
+                DrawTextBox(rt, D2D1::RectF(x, r.top, x + availW, r.bottom), show,
+                            g_fmt.ui12, brush, DWRITE_TEXT_ALIGNMENT_LEADING, false);
+            }
+            g_br.accent->SetColor(ColAccent());
+            float cx = x + TextWidthApprox(show) + 0.5f;
+            D2D1_RECT_F cur = D2D1::RectF(cx, r.top + 5, cx + 1.5f, r.bottom - 5);
+            rt->FillRectangle(&cur, g_br.accent);
+        }
+        else
+        {
+            DrawTextBox(rt, r, g_lay.pageLabels[i], g_fmt.ui12, brush,
+                        DWRITE_TEXT_ALIGNMENT_CENTER, false);
+        }
+    }
+
+    rt->PopAxisAlignedClip();
+
+    // 末尾的「+」（固定在右侧，不跟着页签滚）
+    D2D1_RECT_F add = Shift(g_lay.btnAddPage, ox, oy);
+    if (g_ui.hoverBtn == kBtnAddPage)
+    {
+        g_br.hover->SetColor(ColHover());
+        FillRoundRect(rt, add, 6.0f, g_br.hover);
+    }
+    g_br.dim->SetColor(ColFgDim());
+    DrawTextBox(rt, add, L"+", g_fmt.ui12, g_br.dim, DWRITE_TEXT_ALIGNMENT_CENTER, false);
 }
 
 static void PaintStatusBar(ID2D1RenderTarget* rt)
@@ -657,6 +846,7 @@ void PaintForeground(ID2D1RenderTarget* rt, const std::wstring& clock)
         PaintSearchBar(rt);
         PaintSidebar(rt);
         PaintContentHead(rt);
+        PaintPageBar(rt);
         PaintEditor(rt);
         PaintStatusBar(rt);
     }

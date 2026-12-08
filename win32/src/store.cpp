@@ -1,6 +1,9 @@
 // FloatClock - 数据层
-// 文件位置与 Electron 版完全一致：%APPDATA%\FloatClock\projects.json
-// 格式同为 v2：{ version, activeProjectId, projects:[{id,name,text,updatedAt}] }
+// 默认数据目录：<exe 目录>\data（和程序放一起，好找、能整个拷走）
+// 想换个位置：菜单「数据目录…」，或者在 exe 旁边写 datadir.txt（UTF-8 单行路径）
+// 首次启动时这里没有 projects.json，会把老的 %APPDATA%\FloatClock\projects.json 复制过来
+// 格式 v3：{ version, activeProjectId, activePageId,
+//            projects:[{ id, name, updatedAt, pages:[{ id, name, text, updatedAt }] }] }
 #include "common.h"
 #include <shlobj.h>
 #include <commdlg.h>
@@ -69,36 +72,45 @@ int LineCountOf(const std::wstring& text)
     return count;
 }
 
+long long NowMs()
+{
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER u;
+    u.LowPart  = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return (long long)(u.QuadPart / 10000ull) - 11644473600000ll;
+}
+
 // ------------------------------------------------------------------ 文件
 static void EnsureDir(const std::wstring& dir)
 {
     if (!dir.empty()) SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
 }
 
-static std::wstring AppDataDir()
+bool FileExists(const std::wstring& path)
 {
-    wchar_t appdata[MAX_PATH] = { 0 };
-    GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
-    std::wstring dir = appdata;
-    if (!dir.empty() && dir.back() != L'\\') dir += L'\\';
-    dir += L"FloatClock";
-    EnsureDir(dir);
-    return dir;
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-static std::wstring StorePath()
+long long FileSizeOf(const std::wstring& path)
 {
-    return AppDataDir() + L"\\projects.json";
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return 0;
+    ULARGE_INTEGER u;
+    u.LowPart  = fad.nFileSizeLow;
+    u.HighPart = fad.nFileSizeHigh;
+    return (long long)u.QuadPart;
 }
 
-static bool ReadUtf8(const std::wstring& path, std::wstring* out)
+bool FileReadText(const std::wstring& path, std::wstring* out)
 {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
 
     LARGE_INTEGER size;
-    if (!GetFileSizeEx(h, &size) || size.QuadPart > 32 * 1024 * 1024)
+    if (!GetFileSizeEx(h, &size) || size.QuadPart > 64 * 1024 * 1024)
     {
         CloseHandle(h);
         return false;
@@ -114,7 +126,8 @@ static bool ReadUtf8(const std::wstring& path, std::wstring* out)
     return true;
 }
 
-static bool WriteUtf8(const std::wstring& path, const std::wstring& text, bool bom)
+// 先写 .tmp 再原子替换：断电/崩溃不会把原文件写成半截
+bool FileWriteText(const std::wstring& path, const std::wstring& text, bool bom)
 {
     std::string bytes = WideToUtf8(text);
     if (bom)
@@ -124,13 +137,199 @@ static bool WriteUtf8(const std::wstring& path, const std::wstring& text, bool b
         bytes.insert(2, 1, '\xBF');
     }
 
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+    std::wstring tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr,
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    BOOL ok = bytes.empty() ? TRUE : WriteFile(h, bytes.data(), (DWORD)bytes.size(), &written, nullptr);
+    if (ok && written < bytes.size()) ok = FALSE;
+    FlushFileBuffers(h);
+    CloseHandle(h);
+    if (!ok)
+    {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+    {
+        DeleteFileW(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool FileAppendText(const std::wstring& path, const std::wstring& text)
+{
+    std::string bytes = WideToUtf8(text);
+    HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;
     BOOL ok = bytes.empty() ? TRUE : WriteFile(h, bytes.data(), (DWORD)bytes.size(), &written, nullptr);
     CloseHandle(h);
     return ok != FALSE;
+}
+
+// ------------------------------------------------------------------ 目录
+static std::wstring AppDataDir()
+{
+    wchar_t appdata[MAX_PATH] = { 0 };
+    GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+    std::wstring dir = appdata;
+    if (!dir.empty() && dir.back() != L'\\') dir += L'\\';
+    dir += L"FloatClock";
+    return dir;
+}
+
+static std::wstring ExeDir()
+{
+    wchar_t path[MAX_PATH] = { 0 };
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring s = path;
+    size_t p = s.find_last_of(L"\\/");
+    return (p == std::wstring::npos) ? std::wstring(L".") : s.substr(0, p);
+}
+
+static std::wstring DataDirFile()
+{
+    return ExeDir() + L"\\datadir.txt";
+}
+
+// 目录能不能写：装在 Program Files 里时不能，得回退到 %APPDATA%
+static bool DirWritable(const std::wstring& dir)
+{
+    std::wstring probe = dir + L"\\~fc_probe.tmp";
+    HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(h);
+    return true;
+}
+
+std::wstring StoreDir()
+{
+    if (!g_cfg.dataDir.empty()) return g_cfg.dataDir;
+
+    std::wstring chosen;
+    std::wstring raw;
+    if (FileReadText(DataDirFile(), &raw)) chosen = TrimStr(raw);
+    if (chosen.empty()) chosen = ExeDir() + L"\\data";
+
+    EnsureDir(chosen);
+    if (!DirWritable(chosen))
+    {
+        chosen = AppDataDir();
+        EnsureDir(chosen);
+    }
+    g_cfg.dataDir = chosen;
+    return chosen;
+}
+
+std::wstring HistoryDir()
+{
+    std::wstring dir = StoreDir() + L"\\history";
+    EnsureDir(dir);
+    return dir;
+}
+
+std::wstring StorePathOf()
+{
+    return StoreDir() + L"\\projects.json";
+}
+
+static void MoveDirContents(const std::wstring& from, const std::wstring& to)
+{
+    if (from.empty() || to.empty()) return;
+    if (_wcsicmp(from.c_str(), to.c_str()) == 0) return;
+    EnsureDir(to);
+
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((from + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do
+    {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        std::wstring src = from + L"\\" + fd.cFileName;
+        std::wstring dst = to + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) MoveDirContents(src, dst);
+        else if (!FileExists(dst)) MoveFileW(src.c_str(), dst.c_str());
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+// 把数据搬到新目录并记住。moveFiles=true 时连现有 json 和 history 一起搬走。
+bool SetStoreDir(const std::wstring& dir, bool moveFiles)
+{
+    std::wstring target = TrimStr(dir);
+    if (target.empty()) return false;
+    while (target.size() > 3 && (target.back() == L'\\' || target.back() == L'/')) target.pop_back();
+
+    EnsureDir(target);
+    if (!DirWritable(target))
+    {
+        MessageBoxW(g_hwnd, L"这个目录没有写权限，换一个再试。", L"FloatClock", MB_ICONERROR);
+        return false;
+    }
+
+    StoreSaveNow();
+    HistoryFlush();
+
+    std::wstring oldDir = StoreDir();
+    if (_wcsicmp(oldDir.c_str(), target.c_str()) == 0) return true;
+
+    // datadir.txt 是唯一记住目录的地方
+    FileWriteText(DataDirFile(), target, false);
+
+    if (moveFiles)
+    {
+        std::wstring oldJson = oldDir + L"\\projects.json";
+        std::wstring newJson = target + L"\\projects.json";
+        if (FileExists(oldJson))
+        {
+            // 目标已有数据就留个 .bak，防手滑
+            if (FileExists(newJson)) CopyFileW(newJson.c_str(), (newJson + L".bak").c_str(), FALSE);
+            if (!MoveFileExW(oldJson.c_str(), newJson.c_str(), MOVEFILE_REPLACE_EXISTING))
+                CopyFileW(oldJson.c_str(), newJson.c_str(), FALSE);
+        }
+        MoveDirContents(oldDir + L"\\history", target + L"\\history");
+    }
+
+    g_cfg.dataDir = target;
+    HistoryInit();
+    return true;
+}
+
+// 弹文件夹选择框
+bool PickStoreDir()
+{
+    BROWSEINFOW bi;
+    ZeroMemory(&bi, sizeof(bi));
+    bi.hwndOwner = g_hwnd;
+    bi.lpszTitle = L"选择 FloatClock 保存数据的位置";
+    bi.ulFlags   = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
+
+    LPITEMIDLIST pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return false;
+
+    wchar_t path[MAX_PATH] = { 0 };
+    bool ok = SHGetPathFromIDListW(pidl, path) != FALSE;
+    CoTaskMemFree(pidl);
+    if (!ok || !path[0]) return false;
+
+    std::wstring dir = path;
+    std::wstring msg = L"把数据保存到：\n" + dir +
+                       L"\n\n现有的项目和修改历史会一起搬过去。继续？";
+    if (MessageBoxW(g_hwnd, msg.c_str(), L"FloatClock", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON1) != IDYES)
+        return false;
+
+    if (!SetStoreDir(dir, true))
+    {
+        UiSetToast(L"目录切换失败");
+        return false;
+    }
+    UiSetStatus(L"数据目录：" + StoreDir());
+    return true;
 }
 
 // ------------------------------------------------------------------ 迁移
@@ -146,7 +345,7 @@ static std::wstring ItemKind(const std::wstring& raw)
     return L"other";
 }
 
-// v1 的一行一条数组 → v2 的整块文本，在类型跳变处补空行还原分段
+// v1 的一行一条数组 → 整块文本，在类型跳变处补空行还原分段
 static std::wstring MigrateItems(const std::vector<std::wstring>& items)
 {
     std::vector<std::wstring> lines;
@@ -205,26 +404,41 @@ static std::wstring NewId()
     return buf;
 }
 
-static long long NowMs()
+// ------------------------------------------------------------------ 读写
+static void AddDefaultPage(Project& p, const std::wstring& text)
 {
-    FILETIME ft;
-    GetSystemTimeAsFileTime(&ft);
-    ULARGE_INTEGER u;
-    u.LowPart  = ft.dwLowDateTime;
-    u.HighPart = ft.dwHighDateTime;
-    return (long long)(u.QuadPart / 10000ull) - 11644473600000ll;
+    DocPage g;
+    g.id        = NewId();
+    g.name      = L"默认";
+    g.text      = text;
+    g.updatedAt = p.updatedAt;
+    p.pages.push_back(std::move(g));
 }
 
-// ------------------------------------------------------------------ 读写
+// 老版本数据在 %APPDATA%，首次迁到新目录时复制一份过来
+static void MigrateLegacyStore()
+{
+    std::wstring newPath = StorePathOf();
+    if (FileExists(newPath)) return;
+
+    std::wstring legacy = AppDataDir() + L"\\projects.json";
+    if (!FileExists(legacy)) return;
+    if (_wcsicmp(legacy.c_str(), newPath.c_str()) == 0) return;
+    CopyFileW(legacy.c_str(), newPath.c_str(), FALSE);
+}
+
 void StoreLoad()
 {
-    g_store.version  = 2;
+    g_store.version = 3;
     g_store.projects.clear();
     g_store.activeId.clear();
+    g_store.activePageId.clear();
+
+    MigrateLegacyStore();
 
     std::wstring raw;
     bool loaded = false;
-    if (ReadUtf8(StorePath(), &raw))
+    if (FileReadText(StorePathOf(), &raw))
     {
         JsonValue root;
         if (JsonParse(raw, &root) && root.type == JsonValue::Obj)
@@ -244,40 +458,69 @@ void StoreLoad()
                     const JsonValue* id = item->Get(L"id");
                     p.id = (id && id->type == JsonValue::Str && !id->str.empty()) ? id->str : NewId();
 
-                    const JsonValue* text = item->Get(L"text");
-                    if (text && text->type == JsonValue::Str)
+                    const JsonValue* upd = item->Get(L"updatedAt");
+                    p.updatedAt = (upd && upd->type == JsonValue::Num) ? (long long)upd->num : NowMs();
+
+                    const JsonValue* pages = item->Get(L"pages");
+                    if (pages && pages->type == JsonValue::Arr)
                     {
-                        p.text = text->str;
-                    }
-                    else
-                    {
-                        // v1：items 数组
-                        const JsonValue* items = item->Get(L"items");
-                        if (items && items->type == JsonValue::Arr)
+                        for (size_t k = 0; k < pages->arr.size(); ++k)
                         {
-                            std::vector<std::wstring> list;
-                            for (size_t k = 0; k < items->arr.size(); ++k)
-                            {
-                                const JsonValue* it = items->At(k);
-                                if (!it) continue;
-                                if (it->type == JsonValue::Str) list.push_back(it->str);
-                                else if (it->type == JsonValue::Obj)
-                                {
-                                    const JsonValue* tx = it->Get(L"text");
-                                    if (tx && tx->type == JsonValue::Str) list.push_back(tx->str);
-                                }
-                            }
-                            p.text = MigrateItems(list);
+                            const JsonValue* pg = pages->At(k);
+                            if (!pg || pg->type != JsonValue::Obj) continue;
+                            DocPage g;
+                            const JsonValue* gid = pg->Get(L"id");
+                            g.id = (gid && gid->type == JsonValue::Str && !gid->str.empty()) ? gid->str : NewId();
+                            const JsonValue* gname = pg->Get(L"name");
+                            g.name = (gname && gname->type == JsonValue::Str && !gname->str.empty())
+                                     ? gname->str : L"默认";
+                            const JsonValue* gtext = pg->Get(L"text");
+                            if (gtext && gtext->type == JsonValue::Str) g.text = gtext->str;
+                            const JsonValue* gupd = pg->Get(L"updatedAt");
+                            g.updatedAt = (gupd && gupd->type == JsonValue::Num) ? (long long)gupd->num : p.updatedAt;
+                            p.pages.push_back(std::move(g));
                         }
                     }
 
-                    const JsonValue* upd = item->Get(L"updatedAt");
-                    p.updatedAt = (upd && upd->type == JsonValue::Num) ? (long long)upd->num : NowMs();
+                    // v2 的整块 text / v1 的 items 数组 → 一页「默认」
+                    if (p.pages.empty())
+                    {
+                        const JsonValue* text = item->Get(L"text");
+                        if (text && text->type == JsonValue::Str)
+                        {
+                            AddDefaultPage(p, text->str);
+                        }
+                        else
+                        {
+                            std::wstring migrated;
+                            const JsonValue* items = item->Get(L"items");
+                            if (items && items->type == JsonValue::Arr)
+                            {
+                                std::vector<std::wstring> list;
+                                for (size_t k = 0; k < items->arr.size(); ++k)
+                                {
+                                    const JsonValue* it = items->At(k);
+                                    if (!it) continue;
+                                    if (it->type == JsonValue::Str) list.push_back(it->str);
+                                    else if (it->type == JsonValue::Obj)
+                                    {
+                                        const JsonValue* tx = it->Get(L"text");
+                                        if (tx && tx->type == JsonValue::Str) list.push_back(tx->str);
+                                    }
+                                }
+                                migrated = MigrateItems(list);
+                            }
+                            AddDefaultPage(p, migrated);
+                        }
+                    }
+
                     g_store.projects.push_back(std::move(p));
                 }
             }
             const JsonValue* active = root.Get(L"activeProjectId");
             if (active && active->type == JsonValue::Str) g_store.activeId = active->str;
+            const JsonValue* activePage = root.Get(L"activePageId");
+            if (activePage && activePage->type == JsonValue::Str) g_store.activePageId = activePage->str;
             loaded = true;
         }
     }
@@ -287,8 +530,8 @@ void StoreLoad()
         Project p;
         p.id        = NewId();
         p.name      = L"设备管理平台";
-        p.text      = kSeedText;
         p.updatedAt = NowMs();
+        AddDefaultPage(p, kSeedText);
         g_store.projects.push_back(std::move(p));
     }
 
@@ -297,9 +540,16 @@ void StoreLoad()
         Project p;
         p.id        = NewId();
         p.name      = L"新项目 1";
-        p.text      = L"";
         p.updatedAt = NowMs();
+        AddDefaultPage(p, L"");
         g_store.projects.push_back(std::move(p));
+    }
+
+    // 任何项目都不能没有页
+    for (Project& p : g_store.projects)
+    {
+        if (p.pages.empty()) AddDefaultPage(p, L"");
+        if (p.updatedAt <= 0) p.updatedAt = NowMs();
     }
 
     bool found = false;
@@ -309,6 +559,12 @@ void StoreLoad()
     }
     if (!found) g_store.activeId = g_store.projects.front().id;
 
+    // 当前页 id 为空或指向别处（比如别人手改过文件）时，落到该项目的第一页
+    Project* act = ActiveProject();
+    if (act && !FindPage(act, g_store.activePageId))
+        g_store.activePageId = act->pages.front().id;
+
+    HistoryInit();
     StoreSaveNow();
 }
 
@@ -316,8 +572,9 @@ static std::wstring SerializeStore()
 {
     std::wstring out;
     out += L"{\n";
-    out += L"  \"version\": 2,\n";
+    out += L"  \"version\": 3,\n";
     out += L"  \"activeProjectId\": \"" + JsonEscape(g_store.activeId) + L"\",\n";
+    out += L"  \"activePageId\": \"" + JsonEscape(g_store.activePageId) + L"\",\n";
     out += L"  \"projects\": [\n";
     for (size_t i = 0; i < g_store.projects.size(); ++i)
     {
@@ -325,8 +582,21 @@ static std::wstring SerializeStore()
         out += L"    {\n";
         out += L"      \"id\": \"" + JsonEscape(p.id) + L"\",\n";
         out += L"      \"name\": \"" + JsonEscape(p.name) + L"\",\n";
-        out += L"      \"text\": \"" + JsonEscape(p.text) + L"\",\n";
-        out += L"      \"updatedAt\": " + FormatInt(p.updatedAt) + L"\n";
+        out += L"      \"updatedAt\": " + FormatInt(p.updatedAt) + L",\n";
+        out += L"      \"pages\": [\n";
+        for (size_t k = 0; k < p.pages.size(); ++k)
+        {
+            const DocPage& g = p.pages[k];
+            out += L"        {\n";
+            out += L"          \"id\": \"" + JsonEscape(g.id) + L"\",\n";
+            out += L"          \"name\": \"" + JsonEscape(g.name) + L"\",\n";
+            out += L"          \"text\": \"" + JsonEscape(g.text) + L"\",\n";
+            out += L"          \"updatedAt\": " + FormatInt(g.updatedAt) + L"\n";
+            out += L"        }";
+            if (k + 1 < p.pages.size()) out += L',';
+            out += L"\n";
+        }
+        out += L"      ]\n";
         out += L"    }";
         if (i + 1 < g_store.projects.size()) out += L',';
         out += L"\n";
@@ -338,17 +608,37 @@ static std::wstring SerializeStore()
 
 void StoreSaveNow()
 {
-    WriteUtf8(StorePath(), SerializeStore(), false);
+    FileWriteText(StorePathOf(), SerializeStore(), false);
 }
 
 void StoreSaveAsync()
 {
     if (!g_hwnd) { StoreSaveNow(); return; }
-    // 复用 id=2 的定时器做 300ms 防抖
-    SetTimer(g_hwnd, 2, 300, nullptr);
+    // id=2 的定时器做 120ms 防抖：连续打字只落盘一次
+    SetTimer(g_hwnd, 2, 120, nullptr);
 }
 
-// ------------------------------------------------------------------ 项目操作
+// 编辑器里的内容 → 当前页
+void StoreSyncActiveText()
+{
+    DocPage* g = ActivePage();
+    if (!g) return;
+    std::wstring now = DocGetText();
+    if (now == g->text) return;
+    g->text      = now;
+    g->updatedAt = NowMs();
+    Project* p = ActiveProject();
+    if (p) p->updatedAt = g->updatedAt;
+}
+
+void StoreMarkDirty()
+{
+    StoreSyncActiveText();
+    HistoryTouch();
+    StoreSaveAsync();
+}
+
+// ------------------------------------------------------------------ 项目 / 页 查找
 Project* FindProject(const std::wstring& id)
 {
     for (Project& p : g_store.projects)
@@ -363,6 +653,36 @@ Project* ActiveProject()
     return FindProject(g_store.activeId);
 }
 
+DocPage* FindPage(Project* p, const std::wstring& id)
+{
+    if (!p) return nullptr;
+    for (DocPage& g : p->pages)
+    {
+        if (g.id == id) return &g;
+    }
+    return nullptr;
+}
+
+DocPage* ActivePage()
+{
+    Project* p = ActiveProject();
+    if (!p) return nullptr;
+    DocPage* g = FindPage(p, g_store.activePageId);
+    if (g) return g;
+    return p->pages.empty() ? nullptr : &p->pages.front();
+}
+
+int PageIndexOf(const std::wstring& id)
+{
+    Project* p = ActiveProject();
+    if (!p) return -1;
+    for (size_t i = 0; i < p->pages.size(); ++i)
+    {
+        if (p->pages[i].id == id) return (int)i;
+    }
+    return -1;
+}
+
 std::wstring ActiveNameOr(const wchar_t* fallback)
 {
     Project* p = ActiveProject();
@@ -370,34 +690,89 @@ std::wstring ActiveNameOr(const wchar_t* fallback)
     return fallback ? fallback : L"";
 }
 
+// 记住每个项目上次停在哪一页（只在内存里，不落盘）
+static std::vector<std::pair<std::wstring, std::wstring>> g_lastPage;
+
+static void RememberPage(const std::wstring& projectId, const std::wstring& pageId)
+{
+    for (auto& it : g_lastPage)
+    {
+        if (it.first == projectId) { it.second = pageId; return; }
+    }
+    g_lastPage.push_back(std::make_pair(projectId, pageId));
+}
+
+static std::wstring RecallPage(const std::wstring& projectId)
+{
+    for (auto& it : g_lastPage)
+    {
+        if (it.first == projectId) return it.second;
+    }
+    return std::wstring();
+}
+
+// 切到某个项目的某个页，文档跟着换
+static void ActivatePage(const std::wstring& projectId, const std::wstring& pageId)
+{
+    Project* p = FindProject(projectId);
+    if (!p || p->pages.empty()) return;
+
+    DocPage* g = FindPage(p, pageId);
+    if (!g) g = &p->pages.front();
+
+    // 切走之前把当前页的最后状态记一条，免得同一分钟内的改动被节流吞掉
+    HistoryFlush();
+
+    g_store.activeId     = projectId;
+    g_store.activePageId = g->id;
+    RememberPage(projectId, g->id);
+
+    DocSetText(g->text);
+    g_search.matches.clear();
+    g_search.index = -1;
+    UiSearchRun();
+}
+
 void StoreSelect(const std::wstring& id)
 {
     if (g_store.activeId == id) return;
     if (!FindProject(id)) return;
+
+    StoreSyncActiveText();
     StoreSaveNow();
-    g_store.activeId = id;
-    DocSetText(ActiveProject() ? ActiveProject()->text : L"");
-    g_search.matches.clear();
-    g_search.index = -1;
-    UiSearchRun();
+
+    std::wstring want = RecallPage(id);
+    ActivatePage(id, want);
     StoreSaveAsync();
+}
+
+void StoreSelectPage(const std::wstring& id)
+{
+    Project* p = ActiveProject();
+    if (!p || g_store.activePageId == id) return;
+    if (!FindPage(p, id)) return;
+
+    StoreSyncActiveText();
+    StoreSaveNow();
+
+    ActivatePage(p->id, id);
+    StoreSaveAsync();
+    RepaintNow();
 }
 
 void StoreAddProject()
 {
+    StoreSyncActiveText();
     StoreSaveNow();
+
     Project p;
     p.id        = NewId();
     p.name      = L"新项目 " + FormatInt((long long)g_store.projects.size() + 1);
-    p.text      = L"";
     p.updatedAt = NowMs();
+    AddDefaultPage(p, L"");
     g_store.projects.push_back(std::move(p));
-    g_store.activeId = g_store.projects.back().id;
 
-    DocSetText(L"");
-    g_search.matches.clear();
-    g_search.index = -1;
-    UiSearchRun();
+    ActivatePage(g_store.projects.back().id, g_store.projects.back().pages.front().id);
     StoreSaveAsync();
 
     // 新建后直接改名（和网页版一致）
@@ -405,6 +780,36 @@ void StoreAddProject()
     g_nameEdit.caret  = (int)g_nameEdit.text.size();
     g_nameEdit.active = true;
     g_ui.focus        = kFocusName;
+    RepaintNow();
+}
+
+void StoreDuplicateProject(const std::wstring& id)
+{
+    Project* src = FindProject(id);
+    if (!src) return;
+
+    StoreSyncActiveText();
+    StoreSaveNow();
+
+    Project p;
+    p.id        = NewId();
+    p.name      = src->name + L" 副本";
+    p.updatedAt = NowMs();
+    for (const DocPage& g : src->pages)
+    {
+        DocPage copy;
+        copy.id        = NewId();
+        copy.name      = g.name;
+        copy.text      = g.text;
+        copy.updatedAt = g.updatedAt;
+        p.pages.push_back(std::move(copy));
+    }
+    if (p.pages.empty()) AddDefaultPage(p, L"");
+
+    g_store.projects.push_back(std::move(p));
+    ActivatePage(g_store.projects.back().id, g_store.projects.back().pages.front().id);
+    StoreSaveNow();
+    UiSetToast(L"已复制项目");
     RepaintNow();
 }
 
@@ -418,9 +823,11 @@ void StoreDeleteProject(const std::wstring& id)
     Project* p = FindProject(id);
     if (!p) return;
 
-    std::wstring msg = L"删除项目「" + p->name + L"」？\n\n其中 " +
-                       FormatInt(LineCountOf(p->text)) +
-                       L" 行内容会一并删除，不可撤销。建议先导出备份。";
+    int lines = 0;
+    for (const DocPage& g : p->pages) lines += LineCountOf(g.text);
+
+    std::wstring msg = L"删除项目「" + p->name + L"」？\n\n其中 " + FormatInt(lines) + L" 行内容、" +
+                       FormatInt((long long)p->pages.size()) + L" 个页会一并删除，不可撤销。\n建议先导出备份。";
     if (MessageBoxW(g_hwnd, msg.c_str(), L"FloatClock", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
     {
         return;
@@ -437,12 +844,28 @@ void StoreDeleteProject(const std::wstring& id)
     }
     if (wasActive)
     {
-        g_store.activeId = g_store.projects.front().id;
-        DocSetText(ActiveProject() ? ActiveProject()->text : L"");
-        UiSearchRun();
+        Project& first = g_store.projects.front();
+        ActivatePage(first.id, first.pages.front().id);
     }
     StoreSaveNow();
     UiSetToast(L"已删除项目");
+    RepaintNow();
+}
+
+void StoreRenameProject(const std::wstring& id, const std::wstring& name)
+{
+    Project* p = FindProject(id);
+    if (!p) return;
+    std::wstring trimmed = TrimStr(name);
+    if (trimmed.empty())
+    {
+        UiSetToast(L"项目名不能为空");
+        return;
+    }
+    if (trimmed == p->name) return;
+    p->name      = trimmed;
+    p->updatedAt = NowMs();
+    StoreSaveAsync();
     RepaintNow();
 }
 
@@ -457,9 +880,105 @@ void StoreRenameActive(const std::wstring& name)
         g_nameEdit.caret = (int)g_nameEdit.text.size();
         return;
     }
-    p->name = trimmed;
+    p->name      = trimmed;
+    p->updatedAt = NowMs();
     g_nameEdit.text  = p->name;
     g_nameEdit.caret = (int)g_nameEdit.text.size();
+    StoreSaveAsync();
+    RepaintNow();
+}
+
+// ------------------------------------------------------------------ 页操作
+void StoreAddPage()
+{
+    Project* p = ActiveProject();
+    if (!p) return;
+
+    StoreSyncActiveText();
+    StoreSaveNow();
+
+    DocPage g;
+    g.id        = NewId();
+    g.name      = L"页 " + FormatInt((long long)p->pages.size() + 1);
+    g.updatedAt = NowMs();
+    p->pages.push_back(std::move(g));
+
+    ActivatePage(p->id, p->pages.back().id);
+    StoreSaveAsync();
+
+    // 新建后直接改名，和新建项目一致
+    g_pageEdit.text   = p->pages.back().name;
+    g_pageEdit.caret  = (int)g_pageEdit.text.size();
+    g_pageEdit.active = true;
+    g_ui.focus        = kFocusPageName;
+    RepaintNow();
+}
+
+void StoreDeletePage(const std::wstring& id)
+{
+    Project* p = ActiveProject();
+    if (!p || !FindPage(p, id)) return;
+    if (p->pages.size() <= 1)
+    {
+        UiSetToast(L"至少保留一个页");
+        return;
+    }
+
+    DocPage* g = FindPage(p, id);
+    int lines = LineCountOf(g->text);
+    std::wstring msg = L"删除页「" + g->name + L"」？\n\n其中 " + FormatInt(lines) + L" 行内容会一并删除，不可撤销。";
+    if (MessageBoxW(g_hwnd, msg.c_str(), L"FloatClock", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+        return;
+
+    int index = PageIndexOf(id);
+    bool wasActive = (g_store.activePageId == g->id);
+
+    for (size_t i = 0; i < p->pages.size(); ++i)
+    {
+        if (p->pages[i].id == id)
+        {
+            p->pages.erase(p->pages.begin() + (ptrdiff_t)i);
+            break;
+        }
+    }
+
+    if (wasActive)
+    {
+        int next = index;
+        if (next >= (int)p->pages.size()) next = (int)p->pages.size() - 1;
+        ActivatePage(p->id, p->pages[(size_t)next].id);
+    }
+    StoreSaveNow();
+    UiSetToast(L"已删除页");
+    RepaintNow();
+}
+
+void StoreRenamePage(const std::wstring& id, const std::wstring& name)
+{
+    Project* p = ActiveProject();
+    DocPage* g = FindPage(p, id);
+    if (!g) return;
+    std::wstring trimmed = TrimStr(name);
+    if (trimmed.empty())
+    {
+        UiSetToast(L"页名不能为空");
+        g_pageEdit.text  = g->name;
+        g_pageEdit.caret = (int)g_pageEdit.text.size();
+        return;
+    }
+    g->name = trimmed;
+    StoreSaveAsync();
+    RepaintNow();
+}
+
+void StoreMovePage(const std::wstring& id, int dir)
+{
+    Project* p = ActiveProject();
+    if (!p || dir == 0) return;
+    int from = PageIndexOf(id);
+    int to   = from + (dir > 0 ? 1 : -1);
+    if (from < 0 || to < 0 || to >= (int)p->pages.size()) return;
+    std::swap(p->pages[(size_t)from], p->pages[(size_t)to]);
     StoreSaveAsync();
     RepaintNow();
 }
@@ -470,9 +989,18 @@ std::wstring ProjectToText(const Project& p)
     std::wstring out = p.name;
     out += L"\n";
     out += std::wstring(p.name.size(), L'=');
-    out += L"\n\n";
-    out += p.text;
     out += L"\n";
+    for (size_t i = 0; i < p.pages.size(); ++i)
+    {
+        const DocPage& g = p.pages[i];
+        out += L"\n----- ";
+        out += g.name;
+        out += L" (";
+        out += FormatInt(LineCountOf(g.text));
+        out += L" 行) -----\n";
+        out += g.text;
+        out += L"\n";
+    }
     return out;
 }
 
@@ -483,18 +1011,27 @@ std::wstring AllToText()
     GetStamp(stamp, 64);
     out += L"FloatClock 项目信息备份\n";
     out += stamp;
+    out += L"\n数据目录：";
+    out += StoreDir();
     out += L"\n\n";
 
     for (size_t i = 0; i < g_store.projects.size(); ++i)
     {
         const Project& p = g_store.projects[i];
-        out += L"----- ";
+        out += L"===== ";
         out += p.name;
-        out += L" (";
-        out += FormatInt(LineCountOf(p.text));
-        out += L" 行) -----\n";
-        out += p.text;
-        out += L"\n\n";
+        out += L" =====\n";
+        for (const DocPage& g : p.pages)
+        {
+            out += L"\n----- ";
+            out += g.name;
+            out += L" (";
+            out += FormatInt(LineCountOf(g.text));
+            out += L" 行) -----\n";
+            out += g.text;
+            out += L"\n";
+        }
+        out += L"\n";
     }
     return out;
 }
@@ -536,7 +1073,7 @@ bool ExportTextDialog(const std::wstring& suggest, const std::wstring& body)
     ofn.Flags       = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
     if (!GetSaveFileNameW(&ofn)) return false;
-    if (!WriteUtf8(file, body, true))
+    if (!FileWriteText(file, body, true))
     {
         MessageBoxW(g_hwnd, L"写入失败，请换一个位置再试。", L"FloatClock", MB_ICONERROR);
         return false;
