@@ -14,7 +14,7 @@ JVM 参数、找上次记的数据库账号，不用开浏览器也不用翻文�
 
 ## 下载
 
-**方式一**：[Releases](https://gitee.com/shuyouliu/aiinfo/releases) 里下 `AsanInfo-v2.1.0-win64.zip`，解压后双击 `AsanInfo.exe`。
+**方式一**：[Releases](https://gitee.com/shuyouliu/aiinfo/releases) 里下 `AsanInfo-v2.1.1-win64.zip`，解压后双击 `AsanInfo.exe`。
 
 **方式二（不想解压）**：点下面的链接直接下单文件——
 
