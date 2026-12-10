@@ -280,6 +280,12 @@ void OnMouseMove(WPARAM wParam, LPARAM lParam)
         GetCursorPos(&p);
         int dx = p.x - g_ui.dragMouse.x;
         int dy = p.y - g_ui.dragMouse.y;
+        // 小胶囊上要分清「单击」和「拖走」：手抖几个像素不算拖
+        if (g_lay.mini && !g_ui.dragMoved)
+        {
+            int thr = (int)(3 * g_s);
+            if (dx > -thr && dx < thr && dy > -thr && dy < thr) return;
+        }
         if (dx != 0 || dy != 0)
         {
             g_ui.dragMoved = true;
@@ -403,6 +409,14 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
         CommitNameEdits();
     }
 
+    // 折叠态整块胶囊：按住能拖，松手没挪动就是单击 → 展开
+    if (g_lay.mini)
+    {
+        StartWindowDrag();
+        g_ui.miniClick = true;
+        return;
+    }
+
     int btn = UiButtonAt(p.x, p.y);
     if (btn != kBtnNone)
     {
@@ -449,12 +463,6 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
         default: break;
         }
         RepaintNow();
-        return;
-    }
-
-    if (g_lay.mini)
-    {
-        StartWindowDrag();
         return;
     }
 
@@ -599,13 +607,22 @@ void OnLButtonUp(WPARAM, LPARAM)
     }
     if (g_ui.dragging)
     {
-        g_ui.dragging = false;
+        bool collapsedClick = g_ui.miniClick && !g_ui.dragMoved;
+        g_ui.dragging  = false;
+        g_ui.miniClick = false;
         ReleaseCapture();
-        RECT rc;
-        GetWindowRect(g_hwnd, &rc);
-        g_cfg.x = rc.left;
-        g_cfg.y = rc.top;
-        SaveConfigNow();
+        if (collapsedClick)
+        {
+            ToggleCollapsed(false);   // 小胶囊上单击 = 展开
+        }
+        else
+        {
+            RECT rc;
+            GetWindowRect(g_hwnd, &rc);
+            g_cfg.x = rc.left;
+            g_cfg.y = rc.top;
+            SaveConfigNow();
+        }
     }
     if (g_ui.selectByDrag)
     {

@@ -21,12 +21,12 @@ constexpr wchar_t kAppSlug[] = L"AsanInfo";
 // ------------------------------------------------------------------ 尺寸（DIP）
 constexpr float kCardW      = 540.0f;   // 展开态卡片宽
 constexpr float kCardH      = 660.0f;   // 展开态卡片高
-constexpr float kMiniW      = 300.0f;   // 折叠态卡片宽
-constexpr float kMiniH      = 60.0f;
+constexpr float kMiniW      = 72.0f;    // 折叠态小胶囊宽（只有一个圆点）
+constexpr float kMiniH      = 28.0f;
 constexpr float kPadExpand  = 26.0f;    // 展开态四周留给阴影
 constexpr float kPadMini    = 8.0f;
 constexpr float kRadius     = 16.0f;
-constexpr float kRadiusMini = 14.0f;
+constexpr float kRadiusMini = 14.0f;    // 折叠态小胶囊圆角（正好是个胶囊）
 
 constexpr float kTitleH     = 38.0f;
 constexpr float kSearchPad  = 8.0f;
@@ -209,6 +209,7 @@ struct UiState {
     POINT     dragMouse  = { 0, 0 };
     RECT      dragWin    = { 0, 0, 0, 0 };
     bool      dragMoved  = false;
+    bool      miniClick  = false;       // 在小胶囊上按下的，松手时没拖动就算单击展开
 
     // 拖边改尺寸 / 拖分隔条改左栏宽
     bool      resizing   = false;
@@ -425,7 +426,7 @@ struct Layout {
     D2D1_RECT_F editor{}, gutter{}, textArea{};
     D2D1_RECT_F scrollTrack{};          // 滚动条槽（卡片坐标）
     D2D1_RECT_F status{}, statusText{}, btnCopyAll{}, btnExportOne{}, btnExportAll{};
-    D2D1_RECT_F miniDot{}, miniName{}, miniCount{}, miniTime{}, miniBtn{};
+    D2D1_RECT_F miniBtn{};              // 折叠态整块胶囊（点它就展开）
 };
 
 extern Layout g_lay;
@@ -465,10 +466,10 @@ extern Brushes g_br;
 extern FmtSet  g_fmt;
 
 void  PaintRebuildFonts();
-void  PaintCore(ID2D1RenderTarget* rt, const std::wstring& clock);
+void  PaintCore(ID2D1RenderTarget* rt);
 void  PaintEditor(ID2D1RenderTarget* rt);
 void  PaintBackdrop(ID2D1RenderTarget* rt);                            // 阴影 + 卡片底 + 静态分隔线
-void  PaintForeground(ID2D1RenderTarget* rt, const std::wstring& clock); // 文字与所有可变元素
+void  PaintForeground(ID2D1RenderTarget* rt);                          // 文字与所有可变元素
 void  PaintScrollbar(ID2D1RenderTarget* rt);
 void  PaintTextCacheClear();   // 文本或画刷变了，缓存的行走 TextLayout 必须扔
 void  DrawTextBox(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, const std::wstring& text,

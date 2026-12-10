@@ -272,11 +272,8 @@ static void LayoutMini(Layout& L)
 {
     L.card = D2D1::RectF(0, 0, kMiniW, kMiniH);
     L.scrollTrack = D2D1::RectF(0, 0, 0, 0);
-    L.miniDot   = D2D1::RectF(14, kMiniH * 0.5f - 3, 20, kMiniH * 0.5f + 3);
-    L.miniBtn   = D2D1::RectF(kMiniW - 34, kMiniH * 0.5f - 13, kMiniW - 8, kMiniH * 0.5f + 13);
-    L.miniTime  = D2D1::RectF(L.miniBtn.left - 52, 0, L.miniBtn.left - 6, kMiniH);
-    L.miniCount = D2D1::RectF(L.miniTime.left - 34, 0, L.miniTime.left - 6, kMiniH);
-    L.miniName  = D2D1::RectF(L.miniDot.right + 8, 0, L.miniCount.left - 4, kMiniH);
+    // 整块胶囊就是展开按钮，里面不再放项目名/行数/时间
+    L.miniBtn = D2D1::RectF(0, 0, kMiniW, kMiniH);
 }
 
 void LayoutCompute()
@@ -418,17 +415,13 @@ void PaintBackdrop(ID2D1RenderTarget* rt)
     }
 }
 
-static void PaintTitleBar(ID2D1RenderTarget* rt, const std::wstring& clock)
+static void PaintTitleBar(ID2D1RenderTarget* rt)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
 
     g_br.faint->SetColor(ColFgFaint());
     DrawTextBox(rt, Shift(D2D1::RectF(14, 0, 120, kTitleH), ox, oy), kAppName,
                 g_fmt.brand, g_br.faint, DWRITE_TEXT_ALIGNMENT_LEADING, true);
-
-    g_br.dim->SetColor(ColFgDim());
-    DrawTextBox(rt, Shift(D2D1::RectF(g_lay.cardW - 220, 0, g_lay.cardW - 70, kTitleH), ox, oy),
-                clock, g_fmt.mono12, g_br.dim, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
 
     // ☰ / — 两个按钮
     auto drawBtn = [&](const D2D1_RECT_F& box, int id, const wchar_t* glyph) {
@@ -809,42 +802,27 @@ static void PaintStatusBar(ID2D1RenderTarget* rt)
     drawLink(g_lay.btnExportAll, kBtnExportAll, L"导出全部");
 }
 
-static void PaintMini(ID2D1RenderTarget* rt, const std::wstring& clock)
+// 折叠态：一个小胶囊，中间一个圆点，点一下展开，按住能拖走
+static void PaintMini(ID2D1RenderTarget* rt)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
-
-    D2D1_ELLIPSE dot = D2D1::Ellipse(
-        D2D1::Point2F(ox + (g_lay.miniDot.left + g_lay.miniDot.right) * 0.5f,
-                      oy + (g_lay.miniDot.top + g_lay.miniDot.bottom) * 0.5f), 3.0f, 3.0f);
-    g_br.accent->SetColor(ColAccent());
-    rt->FillEllipse(&dot, g_br.accent);
-
-    g_br.fg->SetColor(ColFg());
-    DrawTextBox(rt, Shift(g_lay.miniName, ox, oy), ActiveNameOr(L"未选择项目"),
-                g_fmt.ui12, g_br.fg, DWRITE_TEXT_ALIGNMENT_LEADING, true);
-
-    g_br.faint->SetColor(ColFgFaint());
-    DrawTextBox(rt, Shift(g_lay.miniCount, ox, oy), FormatInt((long long)g_doc.lines.size()),
-                g_fmt.ui10, g_br.faint, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
-
-    std::wstring shortClock = clock.size() >= 5 ? clock.substr(0, 5) : clock;
-    g_br.dim->SetColor(ColFgDim());
-    DrawTextBox(rt, Shift(g_lay.miniTime, ox, oy), shortClock, g_fmt.mono12, g_br.dim,
-                DWRITE_TEXT_ALIGNMENT_TRAILING, false);
 
     if (g_ui.hoverBtn == kBtnExpand)
     {
         g_br.hover->SetColor(ColHover());
-        FillRoundRect(rt, Shift(g_lay.miniBtn, ox, oy), 6.0f, g_br.hover);
+        FillRoundRect(rt, Shift(g_lay.card, ox, oy), kRadiusMini, g_br.hover);
     }
-    g_br.dim->SetColor(ColFgDim());
-    DrawTextBox(rt, Shift(g_lay.miniBtn, ox, oy), L"\u203A", g_fmt.ui12, g_br.dim,
-                DWRITE_TEXT_ALIGNMENT_CENTER, false);
+
+    D2D1_ELLIPSE dot = D2D1::Ellipse(
+        D2D1::Point2F(ox + kMiniW * 0.5f, oy + kMiniH * 0.5f), 3.0f, 3.0f);
+    g_br.accent->SetColor(ColAccent());
+    rt->FillEllipse(&dot, g_br.accent);
 }
 
 static void PaintToast(ID2D1RenderTarget* rt)
 {
-    if (g_ui.toast.empty() || GetTickCount() > g_ui.toastUntil) return;
+    // 折叠成小胶囊时放不下提示条，干脆不画
+    if (g_lay.mini || g_ui.toast.empty() || GetTickCount() > g_ui.toastUntil) return;
 
     float w = 0.0f;
     for (wchar_t c : g_ui.toast) w += CharAdvPublic(c);
@@ -867,22 +845,22 @@ static void PaintToast(ID2D1RenderTarget* rt)
 
 // ------------------------------------------------------------------ 主绘制
 // 全量绘制：背景层 + 前景层，两者之间没有依赖
-void PaintCore(ID2D1RenderTarget* rt, const std::wstring& clock)
+void PaintCore(ID2D1RenderTarget* rt)
 {
     PaintBackdrop(rt);
-    PaintForeground(rt, clock);
+    PaintForeground(rt);
 }
 
 // 前景层：文字、选区、光标、搜索高亮、滚动条、提示条 —— 每次滚动/输入都要重画
-void PaintForeground(ID2D1RenderTarget* rt, const std::wstring& clock)
+void PaintForeground(ID2D1RenderTarget* rt)
 {
     if (g_lay.mini)
     {
-        PaintMini(rt, clock);
+        PaintMini(rt);
     }
     else
     {
-        PaintTitleBar(rt, clock);
+        PaintTitleBar(rt);
         PaintSearchBar(rt);
         PaintSidebar(rt);
         PaintContentHead(rt);

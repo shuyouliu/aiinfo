@@ -268,13 +268,7 @@ void Paint()
         return;
     }
 
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    wchar_t clock[16];
-    _snwprintf(clock, 16, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond);
-    clock[15] = L'\0';
-
-    PaintForeground(g_rt, clock);
+    PaintForeground(g_rt);
 
     HRESULT hr = g_rt->EndDraw();
 
@@ -328,6 +322,7 @@ void StartWindowDrag()
 {
     g_ui.dragging  = true;
     g_ui.dragMoved = false;
+    g_ui.miniClick = false;
     GetCursorPos(&g_ui.dragMouse);
     RECT rc;
     GetWindowRect(g_hwnd, &rc);
@@ -504,12 +499,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_TIMER:
         if (wParam == 1)
         {
-            static WORD lastSec = 0xFFFF;
-            SYSTEMTIME st;
-            GetLocalTime(&st);
-
             bool need = false;
-            if (st.wSecond != lastSec) { lastSec = st.wSecond; need = true; }
             if (!g_ui.toast.empty() && GetTickCount() > g_ui.toastUntil)
             {
                 g_ui.toast.clear();
