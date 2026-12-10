@@ -655,7 +655,7 @@ static void PaintSidebar(ID2D1RenderTarget* rt)
     }
 }
 
-static int TailFitIndex(const std::wstring& text, int caret, float availW);
+// 输入框（项目名 / 页签名）的显示窗口由 TextFitWindow 计算，绘制与点击定位共用一套度量。
 
 static void PaintContentHead(ID2D1RenderTarget* rt)
 {
@@ -669,18 +669,22 @@ static void PaintContentHead(ID2D1RenderTarget* rt)
 
     if (editing)
     {
-        // 改名时画的是正在敲的字（只取光标左边塞得下的那一截），不是存档里的旧名字
+        // 改名时画的是正在敲的字：窗口跟着光标走，两边都留出上下文
         float availW = (g_lay.nameBox.right - g_lay.nameBox.left) - 2.0f;
         int caret = g_nameEdit.caret;
-        int from  = TailFitIndex(name, caret, availW);
-        std::wstring show = name.substr((size_t)from, (size_t)(caret - from));
+        if (caret > (int)name.size()) caret = (int)name.size();
+        int from = 0, to = 0;
+        TextFitWindow(name, caret, availW, &from, &to);
+        g_nameEdit.viewFrom = from;
+
+        std::wstring show = name.substr((size_t)from, (size_t)(to - from));
         if (!show.empty())
         {
             DrawTextBox(rt, Shift(g_lay.nameBox, ox, oy), show, g_fmt.ui13b, brush,
                         DWRITE_TEXT_ALIGNMENT_LEADING, false);
         }
 
-        float x = g_lay.nameBox.left + TextWidthApprox(show) + 0.5f;
+        float x = g_lay.nameBox.left + TextWidthApprox(name.substr((size_t)from, (size_t)(caret - from))) + 0.5f;
         D2D1_RECT_F cur = Shift(D2D1::RectF(x, g_lay.nameBox.top + 5, x + 1.5f, g_lay.nameBox.bottom - 5), ox, oy);
         g_br.accent->SetColor(ColAccent());
         rt->FillRectangle(&cur, g_br.accent);
@@ -699,22 +703,6 @@ static void PaintContentHead(ID2D1RenderTarget* rt)
     g_br.faint->SetColor(ColFgFaint());
     DrawTextBox(rt, Shift(g_lay.lineCount, ox, oy), lines, g_fmt.ui10, g_br.faint,
                 DWRITE_TEXT_ALIGNMENT_TRAILING, false);
-}
-
-// 页签名编辑时只显示光标左边能塞下的那一截（像个输入框）
-static int TailFitIndex(const std::wstring& text, int caret, float availW)
-{
-    if (caret > (int)text.size()) caret = (int)text.size();
-    float w = 0.0f;
-    int i = caret;
-    while (i > 0)
-    {
-        float cw = CharAdvPublic(text[(size_t)(i - 1)]);
-        if (w + cw > availW) break;
-        w += cw;
-        --i;
-    }
-    return i;
 }
 
 static void PaintPageBar(ID2D1RenderTarget* rt)
@@ -752,8 +740,12 @@ static void PaintPageBar(ID2D1RenderTarget* rt)
         {
             float availW = (r.right - r.left) - 12.0f;
             int caret = g_pageEdit.caret;
-            int from  = TailFitIndex(g_pageEdit.text, caret, availW);
-            std::wstring show = g_pageEdit.text.substr((size_t)from, (size_t)(caret - from));
+            if (caret > (int)g_pageEdit.text.size()) caret = (int)g_pageEdit.text.size();
+            int from = 0, to = 0;
+            TextFitWindow(g_pageEdit.text, caret, availW, &from, &to);
+            g_pageEdit.viewFrom = from;
+
+            std::wstring show = g_pageEdit.text.substr((size_t)from, (size_t)(to - from));
 
             float x = r.left + 6.0f;
             if (!show.empty())
@@ -762,7 +754,7 @@ static void PaintPageBar(ID2D1RenderTarget* rt)
                             g_fmt.ui12, brush, DWRITE_TEXT_ALIGNMENT_LEADING, false);
             }
             g_br.accent->SetColor(ColAccent());
-            float cx = x + TextWidthApprox(show) + 0.5f;
+            float cx = x + TextWidthApprox(g_pageEdit.text.substr((size_t)from, (size_t)(caret - from))) + 0.5f;
             D2D1_RECT_F cur = D2D1::RectF(cx, r.top + 5, cx + 1.5f, r.bottom - 5);
             rt->FillRectangle(&cur, g_br.accent);
         }

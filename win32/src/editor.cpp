@@ -199,7 +199,21 @@ static void PaintTextLines(ID2D1RenderTarget* rt, int firstVi, int lastVi)
         if (v.start >= v.end) continue;
         if (v.end > (int)text.size()) continue;
 
-        std::wstring slice = text.substr(v.start, v.end - v.start);
+        std::wstring raw = text.substr(v.start, v.end - v.start);
+        if (raw.empty()) continue;
+
+        // Tab 展开成 4 个半角空格再成型：DirectWrite 的 Tab 走绝对制表位（12px 字号下是 48px 一格），
+        // 跟 CharAdv 的「4 x 半角」估算对不上，带缩进的行光标和点击位置会整体漂移。
+        std::wstring slice;
+        std::vector<int> dispOf(raw.size() + 1);   // 原列 -> 显示列
+        slice.reserve(raw.size() + 8);
+        for (size_t i = 0; i < raw.size(); ++i)
+        {
+            dispOf[i] = (int)slice.size();
+            if (raw[i] == L'\t') slice.append(4, L' ');
+            else                 slice.push_back(raw[i]);
+        }
+        dispOf[raw.size()] = (int)slice.size();
         if (slice.empty()) continue;
 
         IDWriteTextLayout* layout = g_lineLayout[vi];
@@ -224,8 +238,11 @@ static void PaintTextLines(ID2D1RenderTarget* rt, int firstVi, int lastVi)
                 int from = std::max(a.from, v.start);
                 int to   = std::min(a.to, v.end);
                 if (from >= to) continue;
-                UINT32 len = (UINT32)(to - from);
-                DWRITE_TEXT_RANGE range = { (UINT32)(from - v.start), len };
+                int df = dispOf[(size_t)(from - v.start)];
+                int dt = dispOf[(size_t)(to   - v.start)];
+                if (dt <= df) continue;
+                UINT32 len = (UINT32)(dt - df);
+                DWRITE_TEXT_RANGE range = { (UINT32)df, len };
                 ID2D1Brush* brush = (a.kind >= 1 && a.kind <= 4) ? g_br.arc[a.kind] : g_br.fg;
                 layout->SetDrawingEffect(brush, range);
             }

@@ -42,6 +42,39 @@ float CharAdvPublic(wchar_t c)
     return CharAdv(c);
 }
 
+// 输入框可见区间：光标左边最多占六成宽（右边还有字时），剩下的留给光标后面的内容。
+// 以前只画光标左边那一截，光标一往前挪后面的字就整段消失。
+void TextFitWindow(const std::wstring& text, int caret, float availW, int* from, int* to)
+{
+    int n = (int)text.size();
+    if (caret < 0) caret = 0;
+    if (caret > n) caret = n;
+    if (availW < 0.0f) availW = 0.0f;
+
+    float w = 0.0f;
+    int i = caret;
+    float leftBudget = (caret < n) ? availW * 0.6f : availW;
+    while (i > 0)
+    {
+        float cw = CharAdv(text[(size_t)(i - 1)]);
+        if (w + cw > leftBudget) break;
+        w += cw;
+        --i;
+    }
+
+    int j = caret;
+    while (j < n)
+    {
+        float cw = CharAdv(text[(size_t)j]);
+        if (w + cw > availW) break;
+        w += cw;
+        ++j;
+    }
+
+    if (from) *from = i;
+    if (to)   *to   = j;
+}
+
 void MetricsInit()
 {
     if (!g_dw)

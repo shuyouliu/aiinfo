@@ -163,6 +163,7 @@ struct TextDoc {
 struct SimpleEdit {
     std::wstring text;
     int          caret = 0;
+    int          viewFrom = 0;      // 上次绘制时窗口的起始列，点击定位要用同一套偏移
     bool         active = false;
 };
 
@@ -485,6 +486,8 @@ void  DrawTextBox(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, const std::wstr
                   DWRITE_TEXT_ALIGNMENT align, bool clipToBox);
 void  FillRoundRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& r, float radius, ID2D1Brush* brush);
 float CharAdvPublic(wchar_t c);
+// 输入框（项目名 / 页签名）的显示窗口：光标左右都留上下文，返回可见区间 [from, to)
+void  TextFitWindow(const std::wstring& text, int caret, float availW, int* from, int* to);
 D2D1_POINT_2F ToCard(float px, float py);
 
 void   LayoutCompute();

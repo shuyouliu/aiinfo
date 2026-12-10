@@ -170,12 +170,18 @@ static float SimpleWidth(const std::wstring& s)
     return w;
 }
 
-// 光标按点击位置落，而不是一律跳到末尾
-static void PlaceSimpleCaret(SimpleEdit& edit, float x)
+// 光标按点击位置落，而不是一律跳到末尾。
+// fromCol 是当前显示窗口的起始列：名字太长时画面上只显示中间一段，
+// 点击的 x 要按同一段来换算，不然光标会落错地方。
+static void PlaceSimpleCaret(SimpleEdit& edit, float x, int fromCol = 0)
 {
-    int caret = 0;
+    int n = (int)edit.text.size();
+    if (fromCol < 0) fromCol = 0;
+    if (fromCol > n) fromCol = n;
+
+    int caret = fromCol;
     float acc = 0.0f;
-    while (caret < (int)edit.text.size())
+    while (caret < n)
     {
         float cw = CharAdvPublic(edit.text[(size_t)caret]);
         if (acc + cw * 0.5f > x) break;
@@ -532,12 +538,10 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
             g_nameEdit.text   = proj ? proj->name : L"";
             g_nameEdit.active = true;
         }
-        // 名字装得下就按点击位置落光标，装不下（显示的是尾部）就贴到末尾
+        // 名字装得下就按点击位置落光标；装不下时按上次绘制的窗口起点换算
         float availW = (g_lay.nameBox.right - g_lay.nameBox.left) - 2.0f;
-        if (SimpleWidth(g_nameEdit.text) <= availW)
-            PlaceSimpleCaret(g_nameEdit, p.x - g_lay.nameBox.left);
-        else
-            g_nameEdit.caret = (int)g_nameEdit.text.size();
+        int fromCol = (SimpleWidth(g_nameEdit.text) <= availW) ? 0 : g_nameEdit.viewFrom;
+        PlaceSimpleCaret(g_nameEdit, p.x - g_lay.nameBox.left, fromCol);
         g_ui.focus = kFocusName;
         RepaintNow();
         return;
