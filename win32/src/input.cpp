@@ -1,4 +1,4 @@
-// FloatClock - 鼠标 / 键盘 / 输入法
+// 阿三信息（AsanInfo）- 鼠标 / 键盘 / 输入法
 #include "common.h"
 #include <imm.h>
 #include <cwctype>

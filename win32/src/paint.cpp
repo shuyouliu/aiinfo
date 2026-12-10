@@ -1,4 +1,4 @@
-// FloatClock - 布局计算与绘制（侧栏 / 标题栏 / 搜索栏 / 状态栏 / 折叠条）
+// 阿三信息（AsanInfo）- 布局计算与绘制（侧栏 / 标题栏 / 搜索栏 / 状态栏 / 折叠条）
 #include "common.h"
 #include <cmath>
 #include <cstdio>
@@ -423,7 +423,7 @@ static void PaintTitleBar(ID2D1RenderTarget* rt, const std::wstring& clock)
     const float ox = g_lay.pad, oy = g_lay.pad;
 
     g_br.faint->SetColor(ColFgFaint());
-    DrawTextBox(rt, Shift(D2D1::RectF(14, 0, 120, kTitleH), ox, oy), L"FLOATCLOCK",
+    DrawTextBox(rt, Shift(D2D1::RectF(14, 0, 120, kTitleH), ox, oy), kAppName,
                 g_fmt.brand, g_br.faint, DWRITE_TEXT_ALIGNMENT_LEADING, true);
 
     g_br.dim->SetColor(ColFgDim());

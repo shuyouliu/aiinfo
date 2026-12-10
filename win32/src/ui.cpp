@@ -1,4 +1,4 @@
-// FloatClock - 交互层：命中测试、搜索、提示条
+// 阿三信息（AsanInfo）- 交互层：命中测试、搜索、提示条
 #include "common.h"
 #include <algorithm>
 #include <cwctype>

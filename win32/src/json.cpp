@@ -1,4 +1,4 @@
-// FloatClock - 极简 JSON 解析（只服务本项目固定的数据文件结构）
+// 阿三信息（AsanInfo）- 极简 JSON 解析（只服务本项目固定的数据文件结构）
 // 不引入第三方库：项目文件只有对象/数组/字符串/数字/布尔/null 这几种形态
 #include "common.h"
 #include <cwchar>

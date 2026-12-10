@@ -1,4 +1,4 @@
-// FloatClock - 外壳：配置持久化、托盘、菜单、折叠与窗口布局
+// 阿三信息（AsanInfo）- 外壳：配置持久化、托盘、菜单、折叠与窗口布局
 #include "common.h"
 #include <shellapi.h>   // Shell_NotifyIcon / ShellExecute / NOTIFYICONDATA
 #include <cstdio>
@@ -55,6 +55,27 @@ static bool FileExists(const wchar_t* path)
 // ini 是否本来就存在（决定要不要搬 Electron 的 config.json）
 static bool s_iniExisted = false;
 
+// 2.0 及更早的版本叫 FloatClock，配置可能在 exe 同目录或 %APPDATA%\FloatClock 里。
+// 新 ini 不存在时复制一份过来，老用户的位置/主题/尺寸不至于丢。
+static void MigrateLegacyIni(const wchar_t* exeDir, const wchar_t* target)
+{
+    if (FileExists(target)) return;
+
+    wchar_t legacy[MAX_PATH];
+    _snwprintf(legacy, MAX_PATH, L"%s\\floatclock.ini", exeDir);
+    legacy[MAX_PATH - 1] = L'\0';
+
+    if (!FileExists(legacy))
+    {
+        wchar_t appdata[MAX_PATH] = { 0 };
+        GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+        _snwprintf(legacy, MAX_PATH, L"%s\\FloatClock\\floatclock.ini", appdata);
+        legacy[MAX_PATH - 1] = L'\0';
+    }
+    if (!FileExists(legacy)) return;
+    CopyFileW(legacy, target, FALSE);
+}
+
 static void ResolveIniPath()
 {
     wchar_t exe[MAX_PATH] = { 0 };
@@ -63,8 +84,9 @@ static void ResolveIniPath()
     if (slash) *slash = L'\0';
 
     wchar_t candidate[MAX_PATH];
-    _snwprintf(candidate, MAX_PATH, L"%s\\floatclock.ini", exe);
+    _snwprintf(candidate, MAX_PATH, L"%s\\asaninfo.ini", exe);
     candidate[MAX_PATH - 1] = L'\0';
+    MigrateLegacyIni(exe, candidate);
 
     // 必须在 OPEN_ALWAYS 之前取，否则文件已被自己创建，永远判定为「已存在」
     s_iniExisted = FileExists(candidate);
@@ -81,11 +103,12 @@ static void ResolveIniPath()
     wchar_t appdata[MAX_PATH] = { 0 };
     GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
     wchar_t dir[MAX_PATH];
-    _snwprintf(dir, MAX_PATH, L"%s\\FloatClock", appdata);
+    _snwprintf(dir, MAX_PATH, L"%s\\AsanInfo", appdata);
     dir[MAX_PATH - 1] = L'\0';
     CreateDirectoryW(dir, nullptr);
-    _snwprintf(g_ini, MAX_PATH, L"%s\\floatclock.ini", dir);
+    _snwprintf(g_ini, MAX_PATH, L"%s\\asaninfo.ini", dir);
     g_ini[MAX_PATH - 1] = L'\0';
+    MigrateLegacyIni(exe, g_ini);
 }
 
 static int IniInt(const wchar_t* key, int def)
@@ -162,9 +185,12 @@ static void ImportLegacyConfig()
     }
 }
 
+static void MigrateLegacyAutoStart();
+
 void LoadConfigNow()
 {
     ResolveIniPath();
+    MigrateLegacyAutoStart();
     bool fresh = !s_iniExisted;
 
     g_cfg.topMost      = IniInt(L"TopMost", 1) != 0;
@@ -216,7 +242,30 @@ void SaveConfigNow()
 
 // ------------------------------------------------------------------ 自启
 static const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-static const wchar_t* kRunVal = L"FloatClock";
+static const wchar_t* kRunVal = kAppSlug;
+
+// 2.0 之前注册表值叫 FloatClock：启动时挪到新名下，别让「开机自启」悄悄失效
+static void MigrateLegacyAutoStart()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_READ | KEY_SET_VALUE, &key) != ERROR_SUCCESS)
+        return;
+
+    wchar_t buf[MAX_PATH * 2] = { 0 };
+    DWORD size = sizeof(buf);
+    DWORD type = 0;
+    bool hasNew = RegQueryValueExW(key, kRunVal, nullptr, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS;
+    if (!hasNew)
+    {
+        size = sizeof(buf);
+        if (RegQueryValueExW(key, L"FloatClock", nullptr, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS)
+        {
+            RegSetValueExW(key, kRunVal, 0, REG_SZ, (const BYTE*)buf, size);
+            RegDeleteValueW(key, L"FloatClock");
+        }
+    }
+    RegCloseKey(key);
+}
 
 static bool IsAutoStart()
 {
@@ -271,7 +320,7 @@ void AddTrayIcon()
     if (!icon) icon = LoadIconW(nullptr, IDI_APPLICATION);
     nid.hIcon = icon;
 
-    lstrcpynW(nid.szTip, L"FloatClock 项目信息", 64);
+    lstrcpynW(nid.szTip, L"阿三信息 · 项目信息", 64);
     Shell_NotifyIconW(NIM_ADD, &nid);
     g_trayAdded = true;
 }
@@ -396,7 +445,7 @@ static void DoExportImpl(bool all)
     {
         wchar_t stamp[64];
         GetStamp(stamp, 64);
-        std::wstring name = L"floatclock-";
+        std::wstring name = L"asaninfo-";
         for (const wchar_t* p = stamp; *p; ++p)
         {
             if (*p == L':' || *p == L' ') name += L'-';

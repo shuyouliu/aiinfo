@@ -1,4 +1,4 @@
-// FloatClock - 修改历史
+// 阿三信息（AsanInfo）- 修改历史
 // 记录策略：内容变了先挂起，到下一个整分钟才真正落一条，所以每分钟最多一条；
 // 内容和上一条完全相同（拿去和文件末尾那条比，重启后也算）就什么都不写。
 // 历史文件按「项目_页」分成 history\<项目id>_<页id>.jsonl，
@@ -192,7 +192,7 @@ void HistoryClearForActive()
     if (!FileExists(file)) { UiSetToast(L"这一页还没有历史"); return; }
 
     std::wstring msg = L"清空「" + g->name + L"」的全部修改历史？\n\n仅删除历史快照，当前内容不受影响，但历史不可恢复。";
-    if (MessageBoxW(g_hwnd, msg.c_str(), L"FloatClock", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+    if (MessageBoxW(g_hwnd, msg.c_str(), kAppName, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
         return;
 
     DeleteFileW(file.c_str());
@@ -204,7 +204,7 @@ void HistoryClearForActive()
 }
 
 // ------------------------------------------------------------------ 历史窗口
-static const wchar_t* kHistClass = L"FloatClockHistory";
+static const wchar_t* kHistClass = L"AsanInfoHistory";
 
 static HWND g_hHist      = nullptr;
 static HWND g_hList      = nullptr;
@@ -468,7 +468,7 @@ static LRESULT CALLBACK HistProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 std::wstring when = StampOf(g_histList[(size_t)g_histSel].t);
                 std::wstring msg  = L"用 " + when + L" 这一版覆盖编辑器里的内容？\n\n"
                                     L"当前内容不会被丢掉——它已经记进历史了。";
-                if (MessageBoxW(wnd, msg.c_str(), L"FloatClock", MB_ICONQUESTION | MB_YESNO) == IDYES)
+                if (MessageBoxW(wnd, msg.c_str(), kAppName, MB_ICONQUESTION | MB_YESNO) == IDYES)
                 {
                     DocSetText(g_histList[(size_t)g_histSel].text);
                     StoreSyncActiveText();

@@ -12,7 +12,7 @@ $srcDir = Join-Path $root 'win32\src'
 $resDir = Join-Path $root 'win32\res'
 $binDir = Join-Path $root 'win32\bin'
 $objDir = Join-Path $root 'win32\obj'
-$outExe = Join-Path $binDir 'FloatClock.exe'
+$outExe = Join-Path $binDir 'AsanInfo.exe'
 
 $gxx = $null
 $windres = $null

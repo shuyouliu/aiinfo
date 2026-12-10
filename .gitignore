@@ -7,11 +7,15 @@ win32/obj/
 *.res
 
 # ---- 运行时生成 ----
+win32/bin/asaninfo.ini
 win32/bin/floatclock.ini
 win32/bin/datadir.txt
 win32/bin/data/
 win32/shots/
 *.log
+
+# ---- 发布包（走 Releases 附件，不入库）----
+dist/
 
 # ---- 系统 ----
 Thumbs.db

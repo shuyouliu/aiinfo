@@ -1,4 +1,4 @@
-// FloatClock - 编辑区绘制
+// 阿三信息（AsanInfo）- 编辑区绘制
 // 文本按「视觉行」切片，一行一个 TextLayout；着色与高亮由 token / 命中区间换算成 x 偏移
 #include "common.h"
 #include <algorithm>

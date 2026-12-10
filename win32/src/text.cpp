@@ -1,4 +1,4 @@
-// FloatClock - 文本模型与编辑内核
+// 阿三信息（AsanInfo）- 文本模型与编辑内核
 // 折行与光标定位全部自己算：字体固定等宽，字符 advance 只有「半角」「全角」两档，
 // 这样测量和绘制必然一致，比依赖 DirectWrite 的 HitTest 稳定得多。
 #include "common.h"

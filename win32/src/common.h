@@ -1,4 +1,4 @@
-// FloatClock - 项目信息底座（Win32 + Direct2D 版）
+// 阿三信息（AsanInfo）- 项目信息底座（Win32 + Direct2D 版）
 // 共享声明：尺寸常量、数据结构、全局状态、跨文件函数
 #pragma once
 
@@ -12,6 +12,11 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+
+// ------------------------------------------------------------------ 产品标识
+// 界面/提示里用中文名；exe 名、配置文件名、数据目录、注册表值一律 ASCII，脚本和命令行都省事
+constexpr wchar_t kAppName[] = L"阿三信息";
+constexpr wchar_t kAppSlug[] = L"AsanInfo";
 
 // ------------------------------------------------------------------ 尺寸（DIP）
 constexpr float kCardW      = 540.0f;   // 展开态卡片宽

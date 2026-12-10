@@ -1,4 +1,4 @@
-// FloatClock - Win32 + Direct2D 项目信息底座
+// 阿三信息（AsanInfo）- Win32 + Direct2D 项目信息底座
 // 依赖：系统 DLL（d2d1 / dwrite / user32 / gdi32 / shell32 / imm32 / comdlg32），无第三方运行时
 #include "common.h"
 #include <imm.h>
@@ -10,8 +10,8 @@
 #define WM_TRAYICON   (WM_APP + 1)
 #define WM_APP_SHOW   (WM_APP + 2)
 #define WM_APP_REPAINT (WM_APP + 3)
-#define WND_CLASS     L"FloatClockWnd"
-#define WND_TITLE     L"FloatClock"
+#define WND_CLASS     L"AsanInfoWnd"
+#define WND_TITLE     kAppName
 #define IDI_APP       101
 
 // ------------------------------------------------------------------ 全局
@@ -605,7 +605,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 {
     g_hInst = hInst;
 
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\FloatClockWin32.SingleInstance");
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\AsanInfoWin32.SingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
     {
         HWND existing = FindWindowW(WND_CLASS, nullptr);

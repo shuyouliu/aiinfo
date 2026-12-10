@@ -1,7 +1,7 @@
-// FloatClock - 数据层
+// 阿三信息（AsanInfo）- 数据层
 // 默认数据目录：<exe 目录>\data（和程序放一起，好找、能整个拷走）
 // 想换个位置：菜单「数据目录…」，或者在 exe 旁边写 datadir.txt（UTF-8 单行路径）
-// 首次启动时这里没有 projects.json，会把老的 %APPDATA%\FloatClock\projects.json 复制过来
+// 首次启动时这里没有 projects.json，会把老的 %APPDATA%\FloatClock\projects.json 连同 history 一起复制过来
 // 格式 v3：{ version, activeProjectId, activePageId,
 //            projects:[{ id, name, updatedAt, pages:[{ id, name, text, updatedAt }] }] }
 #include "common.h"
@@ -178,7 +178,7 @@ static std::wstring AppDataDir()
     GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
     std::wstring dir = appdata;
     if (!dir.empty() && dir.back() != L'\\') dir += L'\\';
-    dir += L"FloatClock";
+    dir += kAppSlug;
     return dir;
 }
 
@@ -268,7 +268,7 @@ bool SetStoreDir(const std::wstring& dir, bool moveFiles)
     EnsureDir(target);
     if (!DirWritable(target))
     {
-        MessageBoxW(g_hwnd, L"这个目录没有写权限，换一个再试。", L"FloatClock", MB_ICONERROR);
+        MessageBoxW(g_hwnd, L"这个目录没有写权限，换一个再试。", kAppName, MB_ICONERROR);
         return false;
     }
 
@@ -306,7 +306,7 @@ bool PickStoreDir()
     BROWSEINFOW bi;
     ZeroMemory(&bi, sizeof(bi));
     bi.hwndOwner = g_hwnd;
-    bi.lpszTitle = L"选择 FloatClock 保存数据的位置";
+    bi.lpszTitle = L"选择阿三信息保存数据的位置";
     bi.ulFlags   = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
 
     LPITEMIDLIST pidl = SHBrowseForFolderW(&bi);
@@ -320,7 +320,7 @@ bool PickStoreDir()
     std::wstring dir = path;
     std::wstring msg = L"把数据保存到：\n" + dir +
                        L"\n\n现有的项目和修改历史会一起搬过去。继续？";
-    if (MessageBoxW(g_hwnd, msg.c_str(), L"FloatClock", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON1) != IDYES)
+    if (MessageBoxW(g_hwnd, msg.c_str(), kAppName, MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON1) != IDYES)
         return false;
 
     if (!SetStoreDir(dir, true))
@@ -415,16 +415,42 @@ static void AddDefaultPage(Project& p, const std::wstring& text)
     p.pages.push_back(std::move(g));
 }
 
-// 老版本数据在 %APPDATA%，首次迁到新目录时复制一份过来
+// 老版本数据在 %APPDATA%\FloatClock（2.0 及更早），首次迁到新目录时复制一份过来
+// 递归复制目录内容，已存在的文件不覆盖（复制不移动，旧版本还能继续用）
+static void CopyTree(const std::wstring& from, const std::wstring& to)
+{
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((from + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    EnsureDir(to);
+    do
+    {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        std::wstring src = from + L"\\" + fd.cFileName;
+        std::wstring dst = to + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) CopyTree(src, dst);
+        else if (!FileExists(dst)) CopyFileW(src.c_str(), dst.c_str(), FALSE);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 static void MigrateLegacyStore()
 {
     std::wstring newPath = StorePathOf();
     if (FileExists(newPath)) return;
 
-    std::wstring legacy = AppDataDir() + L"\\projects.json";
+    wchar_t appdata[MAX_PATH] = { 0 };
+    GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+    std::wstring legacyDir = std::wstring(appdata) + L"\\FloatClock";
+    std::wstring legacy = legacyDir + L"\\projects.json";
     if (!FileExists(legacy)) return;
     if (_wcsicmp(legacy.c_str(), newPath.c_str()) == 0) return;
     CopyFileW(legacy.c_str(), newPath.c_str(), FALSE);
+
+    // 修改历史一起搬过来，别让用户重启后看不到旧版本
+    std::wstring newDir = StoreDir();
+    if (_wcsicmp(legacyDir.c_str(), newDir.c_str()) != 0)
+        CopyTree(legacyDir + L"\\history", newDir + L"\\history");
 }
 
 void StoreLoad()
@@ -828,7 +854,7 @@ void StoreDeleteProject(const std::wstring& id)
 
     std::wstring msg = L"删除项目「" + p->name + L"」？\n\n其中 " + FormatInt(lines) + L" 行内容、" +
                        FormatInt((long long)p->pages.size()) + L" 个页会一并删除，不可撤销。\n建议先导出备份。";
-    if (MessageBoxW(g_hwnd, msg.c_str(), L"FloatClock", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+    if (MessageBoxW(g_hwnd, msg.c_str(), kAppName, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
     {
         return;
     }
@@ -927,7 +953,7 @@ void StoreDeletePage(const std::wstring& id)
     DocPage* g = FindPage(p, id);
     int lines = LineCountOf(g->text);
     std::wstring msg = L"删除页「" + g->name + L"」？\n\n其中 " + FormatInt(lines) + L" 行内容会一并删除，不可撤销。";
-    if (MessageBoxW(g_hwnd, msg.c_str(), L"FloatClock", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+    if (MessageBoxW(g_hwnd, msg.c_str(), kAppName, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES)
         return;
 
     int index = PageIndexOf(id);
@@ -1016,7 +1042,8 @@ std::wstring AllToText()
     std::wstring out;
     wchar_t stamp[64];
     GetStamp(stamp, 64);
-    out += L"FloatClock 项目信息备份\n";
+    out += kAppName;
+    out += L" 项目信息备份\n";
     out += stamp;
     out += L"\n数据目录：";
     out += StoreDir();
@@ -1059,7 +1086,7 @@ std::wstring SafeFileName(const std::wstring& s)
         }
     }
     out = TrimStr(out);
-    if (out.empty()) out = L"floatclock";
+    if (out.empty()) out = kAppSlug;
     if (out.size() > 60) out.resize(60);
     return out;
 }
@@ -1082,7 +1109,7 @@ bool ExportTextDialog(const std::wstring& suggest, const std::wstring& body)
     if (!GetSaveFileNameW(&ofn)) return false;
     if (!FileWriteText(file, body, true))
     {
-        MessageBoxW(g_hwnd, L"写入失败，请换一个位置再试。", L"FloatClock", MB_ICONERROR);
+        MessageBoxW(g_hwnd, L"写入失败，请换一个位置再试。", kAppName, MB_ICONERROR);
         return false;
     }
     return true;
