@@ -1,6 +1,8 @@
 // 阿三信息（AsanInfo）- 外壳：配置持久化、托盘、菜单、折叠与窗口布局
 #include "common.h"
 #include <shellapi.h>   // Shell_NotifyIcon / ShellExecute / NOTIFYICONDATA
+#include <shlobj.h>
+#include <commdlg.h>
 #include <cstdio>
 #include <cwchar>
 
@@ -41,7 +43,13 @@ enum : UINT {
     IDM_PROJ_DUP     = 4102,
     IDM_PROJ_DELETE  = 4103,
     IDM_PROJ_UP      = 4104,
-    IDM_PROJ_DOWN    = 4105
+    IDM_PROJ_DOWN    = 4105,
+
+    IDM_QUICK_RUN_BASE  = 5000,   // 5000..5199 跑第 i 条快捷方式
+    IDM_QUICK_ADD_BASE  = 5200,   // 5200..5399 从候选里加第 i 条
+    IDM_QUICK_DEL_BASE  = 5400,   // 5400..5599 删第 i 条
+    IDM_QUICK_PICK_FILE = 5700,
+    IDM_QUICK_PICK_DIR  = 5701
 };
 
 static const int kOpacities[] = { 35, 50, 65, 80, 90, 100 };
@@ -860,5 +868,329 @@ void ShowProjectMenu(int index)
         break;
     default:
         break;
+    }
+}
+
+// ------------------------------------------------------------------ 项目快捷方式
+static std::vector<Shortcut> g_quickCand;   // 菜单里"常用"的候选，命令回来时按下标取
+
+static bool PathIsDir(const std::wstring& p)
+{
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+static bool PathExists(const std::wstring& p)
+{
+    return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// 目录里找现成的启动器：先批处理，再"只有一个 exe 就用它"
+static bool FindLauncherInDir(const std::wstring& dir, std::wstring* out)
+{
+    const wchar_t* names[] = { L"start.bat", L"run.bat", L"start.cmd",
+                               L"run.cmd", L"start.exe", L"launcher.exe" };
+    for (const wchar_t* n : names)
+    {
+        std::wstring f = dir + L"\\" + n;
+        if (PathExists(f)) { *out = f; return true; }
+    }
+
+    std::wstring pat = dir + L"\\*.exe";
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+
+    int n = 0;
+    std::wstring only;
+    do
+    {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        ++n;
+        only = dir + L"\\" + fd.cFileName;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+
+    if (n != 1) return false;
+    *out = only;
+    return true;
+}
+
+void ShortcutRun(const Shortcut& sc)
+{
+    std::wstring t = TrimStr(sc.target);
+    if (t.empty()) { UiSetToast(L"这条快捷方式是空的"); return; }
+
+    const bool isUrl = t.find(L"://") != std::wstring::npos;
+    const bool isDir = !isUrl && PathIsDir(t);
+
+    if (!isUrl && !PathExists(t))
+    {
+        UiSetToast(L"路径不存在：" + t);
+        return;
+    }
+
+    std::wstring file = t, params, workDir;
+    if (isUrl)
+    {
+        // 网址直接交给默认浏览器
+    }
+    else if (isDir)
+    {
+        std::wstring launcher;
+        if (FindLauncherInDir(t, &launcher)) { file = launcher; workDir = t; }
+        else { file = L"explorer.exe"; params = L"\"" + t + L"\""; }
+    }
+    else
+    {
+        size_t slash = t.find_last_of(L"\\/");
+        if (slash != std::wstring::npos && slash > 2) workDir = t.substr(0, slash);
+    }
+
+    HINSTANCE h = ShellExecuteW(g_hwnd, L"open", file.c_str(),
+                                params.empty() ? nullptr : params.c_str(),
+                                workDir.empty() ? nullptr : workDir.c_str(),
+                                SW_SHOWNORMAL);
+    if ((INT_PTR)h <= 32)
+    {
+        UiSetToast(L"启动失败：" + file);
+        return;
+    }
+    UiSetToast(L"已启动：" + sc.name);
+}
+
+static void AddProbe(std::vector<Shortcut>* out, const wchar_t* name, const std::wstring& pattern, int kind)
+{
+    // pattern 支持 * 通配，命中就加；同一 target 不重复
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+
+    std::wstring dir = pattern.substr(0, pattern.find_last_of(L"\\/"));
+    do
+    {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::wstring full = dir + L"\\" + fd.cFileName;
+        bool has = false;
+        for (const Shortcut& s : *out)
+            if (_wcsicmp(s.target.c_str(), full.c_str()) == 0) { has = true; break; }
+        if (has) continue;
+        Shortcut s;
+        s.kind   = kind;
+        s.target = full;
+        s.name   = name && name[0] ? name : fd.cFileName;
+        out->push_back(std::move(s));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+static std::wstring ExpandEnvStr(const wchar_t* s)
+{
+    wchar_t buf[MAX_PATH * 2] = { 0 };
+    DWORD n = ExpandEnvironmentStringsW(s, buf, MAX_PATH * 2);
+    if (n == 0 || n > MAX_PATH * 2) return L"";
+    return buf;
+}
+
+// 扫常见位置，给"常用快捷方式"凑一桌候选
+std::vector<Shortcut> ProbeCommonShortcuts()
+{
+    std::vector<Shortcut> out;
+
+    struct Spec { const wchar_t* name; const wchar_t* pattern; int kind; };
+    static const Spec kSpecs[] = {
+        { L"VS Code",    L"%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe", 0 },
+        { L"VS Code",    L"C:\\Program Files\\Microsoft VS Code\\Code.exe",       0 },
+        { L"Cursor",     L"%LOCALAPPDATA%\\Programs\\cursor\\Cursor.exe",         0 },
+        { L"IDEA",       L"C:\\Program Files\\JetBrains\\*\\bin\\idea64.exe",      0 },
+        { L"PyCharm",    L"C:\\Program Files\\JetBrains\\*\\bin\\pycharm64.exe",   0 },
+        { L"WebStorm",   L"C:\\Program Files\\JetBrains\\*\\bin\\webstorm64.exe",  0 },
+        { L"Navicat",    L"C:\\Program Files\\PremiumSoft\\Navicat*\\navicat.exe", 0 },
+        { L"Navicat",    L"D:\\soft\\Navicat*\\navicat.exe",                       0 },
+        { L"Notepad++",  L"C:\\Program Files\\Notepad++\\notepad++.exe",           0 },
+        { L"Docker",     L"C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe",  0 },
+        { L"Git Bash",   L"C:\\Program Files\\Git\\git-bash.exe",                  0 },
+        { L"Xshell",     L"C:\\Program Files (x86)\\NetSarang\\Xshell*\\Xshell.exe", 0 },
+        { L"FinalShell", L"C:\\Program Files\\FinalShell\\FinalShell.exe",         0 },
+        { L"Everything", L"C:\\Program Files\\Everything\\Everything.exe",        0 },
+        { L"HBuilderX",  L"%LOCALAPPDATA%\\Programs\\HBuilderX\\HBuilderX.exe",    0 },
+    };
+    for (const Spec& sp : kSpecs)
+    {
+        std::wstring pat = ExpandEnvStr(sp.pattern);
+        if (pat.empty()) continue;
+        AddProbe(&out, sp.name, pat, sp.kind);
+    }
+
+    // D:\soft 下的工具目录（Redis、中间件之类，用户就放在这）
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(L"D:\\soft\\*", &fd);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            int guard = 0;
+            do
+            {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                if (fd.cFileName[0] == L'.') continue;
+                std::wstring full = std::wstring(L"D:\\soft\\") + fd.cFileName;
+                Shortcut s;
+                s.kind   = 1;
+                s.target = full;
+                s.name   = fd.cFileName;
+                out.push_back(std::move(s));
+                if (++guard >= 30) break;
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+
+    return out;
+}
+
+static bool PickShortcutFile(std::wstring* out)
+{
+    wchar_t buf[MAX_PATH * 2] = { 0 };
+    OPENFILENAMEW ofn;
+    ZeroMemory(&ofn, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner   = g_hwnd;
+    ofn.lpstrFilter = L"程序 (*.exe)\0*.exe\0批处理 (*.bat;*.cmd)\0*.bat;*.cmd\0所有文件\0*.*\0";
+    ofn.lpstrFile   = buf;
+    ofn.nMaxFile    = MAX_PATH * 2;
+    ofn.lpstrTitle  = L"选一个要一键启动的程序";
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+    if (!GetOpenFileNameW(&ofn)) return false;
+    *out = buf;
+    return true;
+}
+
+static bool PickShortcutDir(std::wstring* out)
+{
+    BROWSEINFOW bi;
+    ZeroMemory(&bi, sizeof(bi));
+    bi.hwndOwner = g_hwnd;
+    bi.lpszTitle = L"选一个目录（目录里有 start.bat 或唯一的 exe 就直接跑，否则打开资源管理器）";
+    bi.ulFlags   = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
+
+    LPITEMIDLIST pidl = SHBrowseForFolderW(&bi);
+    if (!pidl) return false;
+    wchar_t path[MAX_PATH] = { 0 };
+    bool ok = SHGetPathFromIDListW(pidl, path) != FALSE;
+    CoTaskMemFree(pidl);
+    if (!ok || !path[0]) return false;
+    *out = path;
+    return true;
+}
+
+static std::wstring NameOfPath(const std::wstring& path)
+{
+    size_t slash = path.find_last_of(L"\\/");
+    std::wstring nm = (slash == std::wstring::npos) ? path : path.substr(slash + 1);
+    // 去掉扩展名，看着干净点
+    size_t dot = nm.find_last_of(L'.');
+    if (dot != std::wstring::npos && dot > 0) nm = nm.substr(0, dot);
+    if (nm.empty()) nm = path;
+    return nm;
+}
+
+void ShowQuickMenu()
+{
+    Project* p = ActiveProject();
+    if (!p) return;
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+
+    if (!p->shortcuts.empty())
+    {
+        for (size_t i = 0; i < p->shortcuts.size() && i < 200; ++i)
+            AppendMenuW(menu, MF_STRING, IDM_QUICK_RUN_BASE + (UINT)i, p->shortcuts[i].name.c_str());
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    }
+
+    // 候选 = 已存的常用库 + 这次扫到的
+    g_quickCand = g_store.common;
+    {
+        std::vector<Shortcut> probe = ProbeCommonShortcuts();
+        for (const Shortcut& s : probe)
+        {
+            bool has = false;
+            for (const Shortcut& c : g_quickCand)
+                if (_wcsicmp(c.target.c_str(), s.target.c_str()) == 0) { has = true; break; }
+            if (!has) g_quickCand.push_back(s);
+        }
+    }
+
+    if (!g_quickCand.empty())
+    {
+        HMENU add = CreatePopupMenu();
+        for (size_t i = 0; i < g_quickCand.size() && i < 200; ++i)
+            AppendMenuW(add, MF_STRING, IDM_QUICK_ADD_BASE + (UINT)i, g_quickCand[i].name.c_str());
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)add, L"添加：常用快捷方式");
+    }
+    AppendMenuW(menu, MF_STRING, IDM_QUICK_PICK_FILE, L"添加：选程序/文件…");
+    AppendMenuW(menu, MF_STRING, IDM_QUICK_PICK_DIR,  L"添加：选文件夹…");
+
+    if (!p->shortcuts.empty())
+    {
+        HMENU del = CreatePopupMenu();
+        for (size_t i = 0; i < p->shortcuts.size() && i < 200; ++i)
+            AppendMenuW(del, MF_STRING, IDM_QUICK_DEL_BASE + (UINT)i, p->shortcuts[i].name.c_str());
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)del, L"删除快捷方式");
+    }
+
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(g_hwnd);
+    UINT cmd = TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+                                pt.x, pt.y, g_hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(g_hwnd, WM_NULL, 0, 0);
+    if (!cmd) return;
+
+    Project* cur = ActiveProject();
+    if (!cur) return;
+
+    if (cmd >= IDM_QUICK_RUN_BASE && cmd < IDM_QUICK_RUN_BASE + 200)
+    {
+        size_t i = (size_t)(cmd - IDM_QUICK_RUN_BASE);
+        if (i < cur->shortcuts.size()) ShortcutRun(cur->shortcuts[i]);
+        return;
+    }
+    if (cmd >= IDM_QUICK_ADD_BASE && cmd < IDM_QUICK_ADD_BASE + 200)
+    {
+        size_t i = (size_t)(cmd - IDM_QUICK_ADD_BASE);
+        if (i < g_quickCand.size()) StoreAddShortcut(g_quickCand[i]);
+        return;
+    }
+    if (cmd >= IDM_QUICK_DEL_BASE && cmd < IDM_QUICK_DEL_BASE + 200)
+    {
+        size_t i = (size_t)(cmd - IDM_QUICK_DEL_BASE);
+        StoreRemoveShortcut((int)i);
+        return;
+    }
+    if (cmd == IDM_QUICK_PICK_FILE)
+    {
+        std::wstring f;
+        if (!PickShortcutFile(&f)) return;
+        Shortcut s;
+        s.target = f;
+        s.name   = NameOfPath(f);
+        s.kind   = 0;
+        StoreAddShortcut(s);
+        return;
+    }
+    if (cmd == IDM_QUICK_PICK_DIR)
+    {
+        std::wstring d;
+        if (!PickShortcutDir(&d)) return;
+        Shortcut s;
+        s.target = d;
+        s.name   = NameOfPath(d);
+        s.kind   = 1;
+        StoreAddShortcut(s);
+        return;
     }
 }

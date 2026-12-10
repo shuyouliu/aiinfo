@@ -540,7 +540,47 @@ void StoreLoad()
                         }
                     }
 
+                    // 项目快捷方式
+                    const JsonValue* scs = item->Get(L"shortcuts");
+                    if (scs && scs->type == JsonValue::Arr)
+                    {
+                        for (size_t k = 0; k < scs->arr.size(); ++k)
+                        {
+                            const JsonValue* it = scs->At(k);
+                            if (!it || it->type != JsonValue::Obj) continue;
+                            const JsonValue* tg = it->Get(L"target");
+                            if (!tg || tg->type != JsonValue::Str || tg->str.empty()) continue;
+                            Shortcut sc;
+                            sc.target = tg->str;
+                            const JsonValue* nm = it->Get(L"name");
+                            sc.name   = (nm && nm->type == JsonValue::Str && !nm->str.empty()) ? nm->str : tg->str;
+                            const JsonValue* kd = it->Get(L"kind");
+                            sc.kind   = (kd && kd->type == JsonValue::Num) ? (int)kd->num : 0;
+                            p.shortcuts.push_back(std::move(sc));
+                        }
+                    }
+
                     g_store.projects.push_back(std::move(p));
+                }
+            }
+            // 常用快捷方式库
+            g_store.common.clear();
+            const JsonValue* common = root.Get(L"common");
+            if (common && common->type == JsonValue::Arr)
+            {
+                for (size_t i = 0; i < common->arr.size(); ++i)
+                {
+                    const JsonValue* it = common->At(i);
+                    if (!it || it->type != JsonValue::Obj) continue;
+                    Shortcut sc;
+                    const JsonValue* nm = it->Get(L"name");
+                    const JsonValue* tg = it->Get(L"target");
+                    if (!tg || tg->type != JsonValue::Str || tg->str.empty()) continue;
+                    sc.target = tg->str;
+                    sc.name   = (nm && nm->type == JsonValue::Str && !nm->str.empty()) ? nm->str : tg->str;
+                    const JsonValue* kd = it->Get(L"kind");
+                    sc.kind   = (kd && kd->type == JsonValue::Num) ? (int)kd->num : 0;
+                    g_store.common.push_back(std::move(sc));
                 }
             }
             const JsonValue* active = root.Get(L"activeProjectId");
@@ -622,14 +662,81 @@ static std::wstring SerializeStore()
             if (k + 1 < p.pages.size()) out += L',';
             out += L"\n";
         }
-        out += L"      ]\n";
+        out += L"      ]"; 
+        // 项目快捷方式
+        if (!p.shortcuts.empty())
+        {
+            out += L",\n      \"shortcuts\": [\n";
+            for (size_t k = 0; k < p.shortcuts.size(); ++k)
+            {
+                const Shortcut& sc = p.shortcuts[k];
+                out += L"        { \"name\": \"" + JsonEscape(sc.name) + L"\", \"target\": \""
+                     + JsonEscape(sc.target) + L"\", \"kind\": " + FormatInt(sc.kind) + L" }";
+                if (k + 1 < p.shortcuts.size()) out += L',';
+                out += L"\n";
+            }
+            out += L"      ]\n";
+        }
+        else
+        {
+            out += L"\n";
+        }
         out += L"    }";
         if (i + 1 < g_store.projects.size()) out += L',';
         out += L"\n";
     }
-    out += L"  ]\n";
+    out += L"  ]";
+    if (!g_store.common.empty())
+    {
+        out += L",\n  \"common\": [\n";
+        for (size_t i = 0; i < g_store.common.size(); ++i)
+        {
+            const Shortcut& sc = g_store.common[i];
+            out += L"    { \"name\": \"" + JsonEscape(sc.name) + L"\", \"target\": \""
+                 + JsonEscape(sc.target) + L"\", \"kind\": " + FormatInt(sc.kind) + L" }";
+            if (i + 1 < g_store.common.size()) out += L',';
+            out += L"\n";
+        }
+        out += L"  ]\n";
+    }
+    else
+    {
+        out += L"\n";
+    }
     out += L"}\n";
     return out;
+}
+
+void StoreAddShortcut(const Shortcut& sc)
+{
+    Project* p = ActiveProject();
+    if (!p) return;
+    Shortcut s = sc;
+    if (s.name.empty()) s.name = s.target;
+    // 同名同目标已存在就不重复加
+    for (const Shortcut& c : p->shortcuts)
+        if (c.target == s.target && c.name == s.name) return;
+    p->shortcuts.push_back(s);
+    p->updatedAt = NowMs();
+    bool has = false;
+    for (const Shortcut& c : g_store.common)
+        if (c.target == s.target) { has = true; break; }
+    if (!has) g_store.common.push_back(s);
+    StoreSaveNow();
+    InvalidateAll();
+    UiSetToast(L"已添加快捷方式：" + s.name);
+}
+
+void StoreRemoveShortcut(int index)
+{
+    Project* p = ActiveProject();
+    if (!p || index < 0 || index >= (int)p->shortcuts.size()) return;
+    std::wstring nm = p->shortcuts[(size_t)index].name;
+    p->shortcuts.erase(p->shortcuts.begin() + (ptrdiff_t)index);
+    p->updatedAt = NowMs();
+    StoreSaveNow();
+    InvalidateAll();
+    UiSetToast(L"已删除快捷方式：" + nm);
 }
 
 void StoreSaveNow()
@@ -645,8 +752,7 @@ void StoreSaveAsync()
 }
 
 // 编辑器里的内容 → 当前页
-void StoreSyncActiveText()
-{
+void StoreSyncActiveText(){
     DocPage* g = ActivePage();
     if (!g) return;
     std::wstring now = DocGetText();

@@ -104,10 +104,18 @@ struct DocPage {
     long long    updatedAt = 0;
 };
 
+// 项目快捷方式：点一下就启动。kind 0=程序/文件 1=目录 2=网址
+struct Shortcut {
+    std::wstring name;
+    std::wstring target;
+    int          kind = 0;
+};
+
 struct Project {
     std::wstring id;
     std::wstring name;
     std::vector<DocPage> pages;
+    std::vector<Shortcut> shortcuts;
     long long    updatedAt = 0;
 };
 
@@ -116,6 +124,7 @@ struct Store {
     std::wstring         activeId;      // 当前项目
     std::wstring         activePageId;  // 当前页
     std::vector<Project> projects;
+    std::vector<Shortcut> common;       // 常用快捷方式库（跨项目共用）
 };
 
 // ------------------------------------------------------------------ 编辑区
@@ -163,7 +172,8 @@ struct TextDoc {
 struct SimpleEdit {
     std::wstring text;
     int          caret = 0;
-    int          viewFrom = 0;      // 上次绘制时窗口的起始列，点击定位要用同一套偏移
+    int          viewFrom = 0;      // 上次绘制窗口的起始列
+    int          viewTo   = 0;      // 上次绘制窗口的结束列；点击按这一段做命中测试
     bool         active = false;
 };
 
@@ -204,6 +214,8 @@ struct UiState {
     int       hoverGutter = -1;
     int       hoverBtn   = kBtnNone;
     int       hoverPage  = -1;
+    int       hoverQuick = -1;         // 悬停的快捷方式芯片序号
+    bool      hoverQuickBtn = false;   // 悬停「快捷」按钮
     int       listScroll = 0;
 
     bool      dragging   = false;
@@ -432,6 +444,9 @@ struct Layout {
     std::vector<D2D1_RECT_F> pageTabs;     // 页签矩形（卡片坐标）
     std::vector<std::wstring> pageLabels;  // 页签上显示的名字（可被省略号截断）
     std::vector<std::wstring> pageIds;     // 与 pageTabs 一一对应的页 id
+    D2D1_RECT_F btnQuick{};                // 页签栏右端「快捷」按钮
+    std::vector<D2D1_RECT_F> quickChips;   // 快捷方式芯片（从右往左排，卡片坐标）
+    std::vector<int> quickIdx;             // 与 quickChips 对应的 shortcuts 下标
     D2D1_RECT_F editor{}, gutter{}, textArea{};
     D2D1_RECT_F scrollTrack{};          // 滚动条槽（卡片坐标）
     D2D1_RECT_F status{}, statusText{}, btnCopyAll{}, btnExportOne{}, btnExportAll{};
@@ -486,8 +501,11 @@ void  DrawTextBox(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, const std::wstr
                   DWRITE_TEXT_ALIGNMENT align, bool clipToBox);
 void  FillRoundRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& r, float radius, ID2D1Brush* brush);
 float CharAdvPublic(wchar_t c);
-// 输入框（项目名 / 页签名）的显示窗口：光标左右都留上下文，返回可见区间 [from, to)
-void  TextFitWindow(const std::wstring& text, int caret, float availW, int* from, int* to);
+// 输入框（搜索框 / 项目名 / 页签名）按真实排版量列宽：xs[i] 是第 i 列的 x，长度 = 字符数 + 1
+std::vector<float> UiMeasure(IDWriteTextFormat* fmt, const std::wstring& text);
+void  UiFitWindow(const std::vector<float>& xs, int caret, float availW, int* from, int* to);
+void  UiWindow(const std::vector<float>& xs, int caret, float availW, int* ioFrom, int* ioTo);
+int   UiCaretFromX(const std::vector<float>& xs, float x, int fromCol);
 D2D1_POINT_2F ToCard(float px, float py);
 
 void   LayoutCompute();
@@ -503,6 +521,7 @@ void   RepaintAsync();   // 合并到队列尾部，连续滚轮只画一帧
 int    UiProjectRowAt(float x, float y, int* index);
 int    UiButtonAt(float x, float y);
 int    UiPageTabAt(float x, float y);       // 页签索引，命中「+」返回 -2，都不中 -1
+int    UiQuickChipAt(float x, float y, int* outShortcut); // 命中芯片返回芯片序号，命中「快捷」返回 -2，都不中 -1
 int    UiGrabZoneAt(float x, float y);      // 可拖边界：GrabKind（卡片的边/角或分隔条）
 bool   UiGrabCursor(float x, float y);      // 按当前悬停位置换鼠标形状，换过返回 true
 void   UiSetToast(const std::wstring& text);
@@ -514,6 +533,11 @@ void   UiGotoMatch(int index);
 
 // main.cpp
 void   ShowWindowMenu();
+void   ShowQuickMenu();                    // 项目快捷方式菜单（打开 / 添加 / 删除）
+void   ShortcutRun(const Shortcut& sc);    // 执行一条快捷方式
+void   StoreAddShortcut(const Shortcut& sc);
+void   StoreRemoveShortcut(int index);
+std::vector<Shortcut> ProbeCommonShortcuts();  // 扫描常用的 IDE / 工具目录，生成候选
 void   ShowEditorMenu(float x, float y);   // 卡片坐标
 void   ShowPageMenu(int tabIndex);
 void   ShowProjectMenu(int index);

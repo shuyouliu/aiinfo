@@ -74,6 +74,27 @@ int UiPageTabAt(float x, float y)
     return -1;
 }
 
+// 快捷方式芯片：命中返回芯片序号（写 *outShortcut 为 shortcuts 下标），「快捷」返回 -2
+int UiQuickChipAt(float x, float y, int* outShortcut)
+{
+    if (outShortcut) *outShortcut = -1;
+    if (g_lay.mini) return -1;
+    if (y < g_lay.btnQuick.top - 2 || y > g_lay.btnQuick.bottom + 2) return -1;
+
+    if (x >= g_lay.btnQuick.left && x <= g_lay.btnQuick.right) return -2;
+
+    for (size_t i = 0; i < g_lay.quickChips.size(); ++i)
+    {
+        const D2D1_RECT_F& r = g_lay.quickChips[i];
+        if (x >= r.left && x <= r.right)
+        {
+            if (outShortcut) *outShortcut = g_lay.quickIdx[i];
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
 // ------------------------------------------------------------------ 搜索
 static std::wstring ToLower(const std::wstring& s)
 {

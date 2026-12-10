@@ -146,16 +146,37 @@ static void LayoutPageTabs(Layout& L)
     L.pageTabs.clear();
     L.pageLabels.clear();
     L.pageIds.clear();
+    L.quickChips.clear();
+    L.quickIdx.clear();
     L.pageScrollMax = 0.0f;
-
-    Project* p = ActiveProject();
-    if (!p || p->pages.empty()) return;
 
     L.btnAddPage = D2D1::RectF(L.pageBar.right - 26, L.pageBar.top + 3,
                                L.pageBar.right - 8, L.pageBar.bottom - 3);
+    // 右端「快捷」按钮：点它管项目快捷方式
+    L.btnQuick = D2D1::RectF(L.btnAddPage.left - 4 - 44, L.btnAddPage.top,
+                             L.btnAddPage.left - 4, L.btnAddPage.bottom);
+
+    Project* p = ActiveProject();
+    if (!p) return;
+
+    // 快捷方式芯片：从「快捷」按钮左边往左排，最多露 3 个，至少给页签留 90 DIP
+    float qx = L.btnQuick.left - 4;
+    const float tabRoom = 90.0f;
+    for (int i = (int)p->shortcuts.size() - 1; i >= 0 && (int)L.quickChips.size() < 3; --i)
+    {
+        float w = TextWidthApprox(p->shortcuts[(size_t)i].name) + 18.0f;
+        if (w > 120.0f) w = 120.0f;
+        if (w < 48.0f)  w = 48.0f;
+        if (qx - w < L.pageBar.left + 10 + tabRoom) break;
+        L.quickChips.push_back(D2D1::RectF(qx - w, L.btnQuick.top, qx, L.btnQuick.bottom));
+        L.quickIdx.push_back(i);
+        qx -= w + 4;
+    }
+
+    if (p->pages.empty()) return;
 
     const float left  = L.pageBar.left + 10;
-    const float avail = L.btnAddPage.left - 6 - left;
+    const float avail = (qx - 6) - left;
     const float gap   = 3.0f;
 
     std::vector<float> ideal;
@@ -329,6 +350,121 @@ void DrawTextBox(ID2D1RenderTarget* rt, const D2D1_RECT_F& box, const std::wstri
     layout->Release();
 }
 
+// 用 DirectWrite 的真实排版算出每列的 x（名字/搜索框用的是雅黑这种比例字体，
+// CharAdv 那套「半角/全角」估算在这儿会越走越偏，光标就跑到字里面去了）。
+std::vector<float> UiMeasure(IDWriteTextFormat* fmt, const std::wstring& text)
+{
+    std::vector<float> xs(text.size() + 1, 0.0f);
+    if (text.empty()) return xs;
+
+    auto fallback = [&]() {
+        float x = 0.0f;
+        for (size_t i = 0; i < text.size(); ++i)
+        {
+            xs[i] = x;
+            x += CharAdvPublic(text[i]);
+        }
+        xs[text.size()] = x;
+    };
+
+    if (!fmt || !g_dw) { fallback(); return xs; }
+
+    IDWriteTextLayout* lay = nullptr;
+    if (FAILED(g_dw->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 4000.0f, 200.0f, &lay)) || !lay)
+    {
+        fallback();
+        return xs;
+    }
+    lay->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+
+    UINT32 count = 0;
+    lay->GetClusterMetrics(nullptr, 0, &count);
+    if (count == 0)
+    {
+        lay->Release();
+        fallback();
+        return xs;
+    }
+
+    std::vector<DWRITE_CLUSTER_METRICS> cm(count);
+    UINT32 got = 0;
+    if (FAILED(lay->GetClusterMetrics(cm.data(), count, &got)) || got == 0)
+    {
+        lay->Release();
+        fallback();
+        return xs;
+    }
+
+    float x = 0.0f;
+    size_t col = 0;
+    for (UINT32 i = 0; i < got && col < text.size(); ++i)
+    {
+        UINT16 len = cm[i].length;
+        if (len == 0) continue;
+        // 一个 cluster 覆盖多个码位时按字符均分，聊胜于无（中文/ASCII 基本都是一字一簇）
+        float step = cm[i].width / (float)len;
+        for (UINT16 k = 0; k < len && col < text.size(); ++k, ++col)
+        {
+            xs[col] = x;
+            x += step;
+        }
+    }
+    xs[text.size()] = x;
+    lay->Release();
+    return xs;
+}
+
+// 可见窗口：光标左右都留上下文，光标左侧最多占六成宽
+void UiFitWindow(const std::vector<float>& xs, int caret, float availW, int* from, int* to)
+{
+    int n = (int)xs.size() - 1;
+    if (caret < 0) caret = 0;
+    if (caret > n) caret = n;
+
+    float leftBudget = (caret < n) ? availW * 0.6f : availW;
+    int i = caret;
+    while (i > 0 && xs[caret] - xs[i - 1] <= leftBudget) --i;
+
+    int j = caret;
+    while (j < n && xs[j + 1] - xs[i] <= availW) ++j;
+
+    if (from) *from = i;
+    if (to)   *to   = j;
+}
+
+// 点击的 x 落在哪一列（x 相对窗口左边缘，窗口从 fromCol 开始画）
+int UiCaretFromX(const std::vector<float>& xs, float x, int fromCol)
+{
+    int n = (int)xs.size() - 1;
+    if (fromCol < 0) fromCol = 0;
+    if (fromCol > n) fromCol = n;
+
+    float base = xs[fromCol];
+    int caret = fromCol;
+    while (caret < n)
+    {
+        float mid = (xs[caret] + xs[caret + 1]) * 0.5f - base;
+        if (x < mid) break;
+        ++caret;
+    }
+    return caret;
+}
+
+// 点击定位时窗口不能跟着跳：光标已经在上一帧的窗口里，就原样沿用。
+// 只有光标跑到窗口外、或者窗口宽度已经装不下时才重新切分。
+void UiWindow(const std::vector<float>& xs, int caret, float availW, int* ioFrom, int* ioTo)
+{
+    int n = (int)xs.size() - 1;
+    int f = ioFrom ? *ioFrom : 0;
+    int t = ioTo ? *ioTo : 0;
+    // 容差放宽几个 DIP：文字刚好比框宽一点点时不重排窗口，否则点一下光标就被
+    // 整体挪走一格；多出来的那点像素被右侧空白吃掉，看不出来
+    bool usable = (f >= 0 && t > f && t <= n && caret >= f && caret <= t &&
+                   (xs[(size_t)t] - xs[(size_t)f]) <= availW + 4.0f);
+    if (usable) return;
+    UiFitWindow(xs, caret, availW, ioFrom, ioTo);
+}
+
 void FillRoundRect(ID2D1RenderTarget* rt, const D2D1_RECT_F& r, float radius, ID2D1Brush* brush)
 {
     D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(r, radius, radius);
@@ -474,8 +610,10 @@ static void PaintSearchBar(ID2D1RenderTarget* rt)
     if (g_ui.focus == kFocusSearch)
     {
         int caret = g_search.edit.caret;
-        float x = g_lay.searchInput.left;
-        for (int i = 0; i < caret && i < (int)text.size(); ++i) x += CharAdvPublic(text[i]);
+        if (caret < 0) caret = 0;
+        if (caret > (int)text.size()) caret = (int)text.size();
+        std::vector<float> xs = UiMeasure(g_fmt.ui12, text);
+        float x = g_lay.searchInput.left + xs[(size_t)caret];
         D2D1_RECT_F cur = Shift(D2D1::RectF(x, g_lay.search.top + 8, x + 1.5f, g_lay.search.bottom - 8), ox, oy);
         g_br.accent->SetColor(ColAccent());
         rt->FillRectangle(&cur, g_br.accent);
@@ -655,7 +793,7 @@ static void PaintSidebar(ID2D1RenderTarget* rt)
     }
 }
 
-// 输入框（项目名 / 页签名）的显示窗口由 TextFitWindow 计算，绘制与点击定位共用一套度量。
+// 输入框（项目名 / 页签名）的显示窗口由 UiFitWindow 计算，绘制与点击定位共用 DirectWrite 实测度量。
 
 static void PaintContentHead(ID2D1RenderTarget* rt)
 {
@@ -673,9 +811,11 @@ static void PaintContentHead(ID2D1RenderTarget* rt)
         float availW = (g_lay.nameBox.right - g_lay.nameBox.left) - 2.0f;
         int caret = g_nameEdit.caret;
         if (caret > (int)name.size()) caret = (int)name.size();
-        int from = 0, to = 0;
-        TextFitWindow(name, caret, availW, &from, &to);
+        std::vector<float> xs = UiMeasure(g_fmt.ui13b, name);
+        int from = g_nameEdit.viewFrom, to = g_nameEdit.viewTo;
+        UiWindow(xs, caret, availW, &from, &to);
         g_nameEdit.viewFrom = from;
+        g_nameEdit.viewTo   = to;
 
         std::wstring show = name.substr((size_t)from, (size_t)(to - from));
         if (!show.empty())
@@ -684,7 +824,12 @@ static void PaintContentHead(ID2D1RenderTarget* rt)
                         DWRITE_TEXT_ALIGNMENT_LEADING, false);
         }
 
-        float x = g_lay.nameBox.left + TextWidthApprox(name.substr((size_t)from, (size_t)(caret - from))) + 0.5f;
+        // 光标 x 按真正画出来的那一截量，否则比例字体会越走越偏，光标扎进字里
+        std::vector<float> xsShow = UiMeasure(g_fmt.ui13b, show);
+        int col = caret - from;
+        if (col < 0) col = 0;
+        if (col > (int)show.size()) col = (int)show.size();
+        float x = g_lay.nameBox.left + xsShow[(size_t)col] + 0.5f;
         D2D1_RECT_F cur = Shift(D2D1::RectF(x, g_lay.nameBox.top + 5, x + 1.5f, g_lay.nameBox.bottom - 5), ox, oy);
         g_br.accent->SetColor(ColAccent());
         rt->FillRectangle(&cur, g_br.accent);
@@ -709,8 +854,10 @@ static void PaintPageBar(ID2D1RenderTarget* rt)
 {
     const float ox = g_lay.pad, oy = g_lay.pad;
     Project* p = ActiveProject();
-    if (!p || g_lay.pageTabs.empty()) return;
+    if (!p) return;
 
+    if (!g_lay.pageTabs.empty())
+    {
     rt->PushAxisAlignedClip(Shift(g_lay.pageBar, ox, oy), D2D1_ANTIALIAS_MODE_ALIASED);
 
     for (size_t i = 0; i < g_lay.pageTabs.size(); ++i)
@@ -741,9 +888,11 @@ static void PaintPageBar(ID2D1RenderTarget* rt)
             float availW = (r.right - r.left) - 12.0f;
             int caret = g_pageEdit.caret;
             if (caret > (int)g_pageEdit.text.size()) caret = (int)g_pageEdit.text.size();
-            int from = 0, to = 0;
-            TextFitWindow(g_pageEdit.text, caret, availW, &from, &to);
+            std::vector<float> xs = UiMeasure(g_fmt.ui12, g_pageEdit.text);
+            int from = g_pageEdit.viewFrom, to = g_pageEdit.viewTo;
+            UiWindow(xs, caret, availW, &from, &to);
             g_pageEdit.viewFrom = from;
+            g_pageEdit.viewTo   = to;
 
             std::wstring show = g_pageEdit.text.substr((size_t)from, (size_t)(to - from));
 
@@ -754,7 +903,11 @@ static void PaintPageBar(ID2D1RenderTarget* rt)
                             g_fmt.ui12, brush, DWRITE_TEXT_ALIGNMENT_LEADING, false);
             }
             g_br.accent->SetColor(ColAccent());
-            float cx = x + TextWidthApprox(g_pageEdit.text.substr((size_t)from, (size_t)(caret - from))) + 0.5f;
+            std::vector<float> xsShow = UiMeasure(g_fmt.ui12, show);
+            int col = caret - from;
+            if (col < 0) col = 0;
+            if (col > (int)show.size()) col = (int)show.size();
+            float cx = x + xsShow[(size_t)col] + 0.5f;
             D2D1_RECT_F cur = D2D1::RectF(cx, r.top + 5, cx + 1.5f, r.bottom - 5);
             rt->FillRectangle(&cur, g_br.accent);
         }
@@ -766,6 +919,30 @@ static void PaintPageBar(ID2D1RenderTarget* rt)
     }
 
     rt->PopAxisAlignedClip();
+    }   // 有页签才画页签
+
+    // 快捷方式芯片（当前项目）
+    for (size_t i = 0; i < g_lay.quickChips.size(); ++i)
+    {
+        D2D1_RECT_F r = Shift(g_lay.quickChips[i], ox, oy);
+        bool hot = (g_ui.hoverQuick == (int)i);
+        g_br.field->SetColor(hot ? ColHover() : ColField());
+        FillRoundRect(rt, r, 5.0f, g_br.field);
+        g_br.dim->SetColor(hot ? ColFg() : ColFgDim());
+        const Shortcut& sc = p->shortcuts[(size_t)g_lay.quickIdx[i]];
+        DrawTextBox(rt, r, FitLabel(sc.name, (r.right - r.left) - 12.0f), g_fmt.ui12, g_br.dim,
+                    DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    }
+
+    // 右端「快捷」按钮
+    D2D1_RECT_F qb = Shift(g_lay.btnQuick, ox, oy);
+    if (g_ui.hoverQuickBtn)
+    {
+        g_br.hover->SetColor(ColHover());
+        FillRoundRect(rt, qb, 6.0f, g_br.hover);
+    }
+    g_br.dim->SetColor(g_ui.hoverQuickBtn ? ColFg() : ColFgDim());
+    DrawTextBox(rt, qb, L"快捷", g_fmt.ui12, g_br.dim, DWRITE_TEXT_ALIGNMENT_CENTER, false);
 
     // 末尾的「+」（固定在右侧，不跟着页签滚）
     D2D1_RECT_F add = Shift(g_lay.btnAddPage, ox, oy);

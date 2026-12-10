@@ -162,35 +162,6 @@ static bool ClickStaysInEditBox(float x, float y)
     return false;
 }
 
-// 名字大概多宽（和 paint.cpp 里的 TextWidthApprox 同一套度量）
-static float SimpleWidth(const std::wstring& s)
-{
-    float w = 0.0f;
-    for (wchar_t c : s) w += CharAdvPublic(c);
-    return w;
-}
-
-// 光标按点击位置落，而不是一律跳到末尾。
-// fromCol 是当前显示窗口的起始列：名字太长时画面上只显示中间一段，
-// 点击的 x 要按同一段来换算，不然光标会落错地方。
-static void PlaceSimpleCaret(SimpleEdit& edit, float x, int fromCol = 0)
-{
-    int n = (int)edit.text.size();
-    if (fromCol < 0) fromCol = 0;
-    if (fromCol > n) fromCol = n;
-
-    int caret = fromCol;
-    float acc = 0.0f;
-    while (caret < n)
-    {
-        float cw = CharAdvPublic(edit.text[(size_t)caret]);
-        if (acc + cw * 0.5f > x) break;
-        acc += cw;
-        ++caret;
-    }
-    edit.caret = caret;
-}
-
 // ------------------------------------------------------------------ 拖边改尺寸
 // 卡片最外一圈算「能拖」，角上给一个更大的判定范围，斜着拖更顺手。
 // 左栏右边线单独当一条分隔条，左右拖改左栏宽度。
@@ -428,12 +399,19 @@ void OnMouseMove(WPARAM wParam, LPARAM lParam)
     int pageTab = UiPageTabAt(p.x, p.y);
     if (pageTab < 0) pageTab = -1;
 
+    int quickSc = -1;
+    int quickChip = UiQuickChipAt(p.x, p.y, &quickSc);
+    bool overQuickBtn = (quickChip == -2);
+    if (quickChip < 0) quickChip = -1;
+
     bool changed = false;
     if (g_ui.hoverBtn != btn)        { g_ui.hoverBtn = btn; changed = true; }
     if (g_ui.hoverProj != proj)      { g_ui.hoverProj = proj; changed = true; }
     if (g_ui.hoverGutter != gutter)  { g_ui.hoverGutter = gutter; changed = true; }
     if (g_ui.hoverScroll != overScroll) { g_ui.hoverScroll = overScroll; changed = true; }
     if (g_ui.hoverPage != pageTab)   { g_ui.hoverPage = pageTab; changed = true; }
+    if (g_ui.hoverQuick != quickChip) { g_ui.hoverQuick = quickChip; changed = true; }
+    if (g_ui.hoverQuickBtn != overQuickBtn) { g_ui.hoverQuickBtn = overQuickBtn; changed = true; }
     if (changed) RepaintNow();
 }
 
@@ -514,17 +492,8 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
     {
         g_ui.focus = kFocusSearch;
         g_search.edit.active = true;
-        float x = p.x - g_lay.searchInput.left;
-        int caret = 0;
-        float acc = 0.0f;
-        while (caret < (int)g_search.edit.text.size())
-        {
-            float cw = CharAdvPublic(g_search.edit.text[caret]);
-            if (acc + cw * 0.5f > x) break;
-            acc += cw;
-            ++caret;
-        }
-        g_search.edit.caret = caret;
+        std::vector<float> xs = UiMeasure(g_fmt.ui12, g_search.edit.text);
+        g_search.edit.caret = UiCaretFromX(xs, p.x - g_lay.searchInput.left, 0);
         RepaintNow();
         return;
     }
@@ -537,14 +506,59 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
             Project* proj = ActiveProject();
             g_nameEdit.text   = proj ? proj->name : L"";
             g_nameEdit.active = true;
+            // 上一次编辑留下的窗口作废，按整串重新起算
+            g_nameEdit.viewFrom = 0;
+            g_nameEdit.viewTo   = (int)g_nameEdit.text.size();
         }
-        // 名字装得下就按点击位置落光标；装不下时按上次绘制的窗口起点换算
+        // 命中测试只在「当前画出来的那一截」里做：超出右端的点击夹到窗口末尾，
+        // 光标不会因为基准漂移而蹿到整串末尾
         float availW = (g_lay.nameBox.right - g_lay.nameBox.left) - 2.0f;
-        int fromCol = (SimpleWidth(g_nameEdit.text) <= availW) ? 0 : g_nameEdit.viewFrom;
-        PlaceSimpleCaret(g_nameEdit, p.x - g_lay.nameBox.left, fromCol);
+        int n = (int)g_nameEdit.text.size();
+        int from = g_nameEdit.viewFrom, to = g_nameEdit.viewTo;
+        if (to <= from) { from = 0; to = n; }
+        if (from < 0) from = 0;
+        if (to > n) to = n;
+        std::wstring shown = g_nameEdit.text.substr((size_t)from, (size_t)(to - from));
+        std::vector<float> xsShow = UiMeasure(g_fmt.ui13b, shown);
+        float xr = p.x - g_lay.nameBox.left;
+        g_nameEdit.caret = from + UiCaretFromX(xsShow, xr, 0);
+        // 点在文字右侧的空白处：直接到末尾，免得被窗口卡住、后面的字怎么也点不到
+        if (xr > xsShow.back() + 0.5f) g_nameEdit.caret = n;
+        // 按点击位置重新锚定窗口：光标就停在鼠标落点上，不会为了「留上下文」被挪走
+        if (xr >= 0.0f && xr <= availW)
+        {
+            std::vector<float> xsAll = UiMeasure(g_fmt.ui13b, g_nameEdit.text);
+            int caret = g_nameEdit.caret;
+            if (caret < 0) caret = 0;
+            if (caret > n) caret = n;
+            int f = UiCaretFromX(xsAll, xsAll[(size_t)caret] - xr, 0);
+            int t = f;
+            while (t < n && xsAll[(size_t)t + 1] - xsAll[(size_t)f] <= availW) ++t;
+            g_nameEdit.viewFrom = f;
+            g_nameEdit.viewTo   = t;
+        }
         g_ui.focus = kFocusName;
         RepaintNow();
         return;
+    }
+
+    // 快捷方式芯片 / 右侧「快捷」按钮
+    {
+        int scIndex = -1;
+        int chip = UiQuickChipAt(p.x, p.y, &scIndex);
+        if (chip == -2)
+        {
+            ShowQuickMenu();
+            return;
+        }
+        if (chip >= 0)
+        {
+            Project* pr = ActiveProject();
+            if (pr && scIndex >= 0 && scIndex < (int)pr->shortcuts.size())
+                ShortcutRun(pr->shortcuts[(size_t)scIndex]);
+            RepaintNow();
+            return;
+        }
     }
 
     // 页签

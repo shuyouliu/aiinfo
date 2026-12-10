@@ -595,7 +595,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 {
     g_hInst = hInst;
 
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\AsanInfoWin32.SingleInstance");
+    // 测试副本可以设 ASANINFO_INSTANCE=xxx 换一把互斥体，不抢用户正在跑的那份
+    wchar_t instBuf[64] = { 0 };
+    DWORD instLen = GetEnvironmentVariableW(L"ASANINFO_INSTANCE", instBuf, 64);
+    std::wstring mutexName = L"Local\\AsanInfoWin32.SingleInstance";
+    if (instLen > 0 && instLen < 64) mutexName += L"." + std::wstring(instBuf, instLen);
+
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, mutexName.c_str());
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
     {
         HWND existing = FindWindowW(WND_CLASS, nullptr);
