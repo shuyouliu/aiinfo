@@ -14,6 +14,9 @@ win32/bin/data/
 win32/shots/
 *.log
 
+# ---- 根目录随手截图（临时，不入库）----
+/[0-9]*.png
+
 # ---- 发布包（走 Releases 附件，不入库）----
 dist/
 
