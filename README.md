@@ -13,9 +13,12 @@ JVM 参数、找上次记的数据库账号，不用开浏览器也不用翻文�
 
 ## 下载
 
-- 推荐：[Releases](https://gitee.com/shuyouliu/aiinfo/releases) 下 `AsanInfo-v2.1.0-win64.zip`，
-  解压后双击 `AsanInfo.exe`
-- 也可以直接拿仓库里的单文件：[win32/bin/AsanInfo.exe](win32/bin/AsanInfo.exe)（同一份产物）
+**方式一**：[Releases](https://gitee.com/shuyouliu/aiinfo/releases) 里下 `AsanInfo-v2.1.0-win64.zip`，解压后双击 `AsanInfo.exe`。
+
+**方式二（不想解压）**：点下面的链接直接下单文件——
+
+- Gitee：[AsanInfo.exe](https://gitee.com/shuyouliu/aiinfo/raw/master/win32/bin/AsanInfo.exe)
+- GitHub：[AsanInfo.exe](https://github.com/shuyouliu/aiinfo/raw/main/win32/bin/AsanInfo.exe)
 
 > 支持 Windows 10 / 11（64 位）。绿色单文件，放哪儿都行；数据默认存在 exe 旁边的 `data\`，
 > 整个文件夹拷走就完成搬家。
