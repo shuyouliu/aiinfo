@@ -895,6 +895,28 @@ void StoreRenameProject(const std::wstring& id, const std::wstring& name)
     RepaintNow();
 }
 
+// 左栏拖动排序：把第 from 个项目搬到「缝位」toGap。缝位 0 表示插到最前，
+// n 表示插到最后；toGap 等于 from 或 from+1 时位置没变，直接返回
+void StoreMoveProject(int from, int toGap)
+{
+    const int n = (int)g_store.projects.size();
+    if (from < 0 || from >= n) return;
+    if (toGap < 0) toGap = 0;
+    if (toGap > n) toGap = n;
+    if (toGap == from || toGap == from + 1) return;
+
+    Project moved = std::move(g_store.projects[(size_t)from]);
+    g_store.projects.erase(g_store.projects.begin() + (ptrdiff_t)from);
+
+    int dst = (toGap > from) ? toGap - 1 : toGap;
+    if (dst < 0) dst = 0;
+    if (dst > (int)g_store.projects.size()) dst = (int)g_store.projects.size();
+    g_store.projects.insert(g_store.projects.begin() + (ptrdiff_t)dst, std::move(moved));
+
+    StoreSaveAsync();
+    RepaintNow();
+}
+
 void StoreRenameActive(const std::wstring& name)
 {
     Project* p = ActiveProject();

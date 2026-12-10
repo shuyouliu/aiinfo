@@ -298,6 +298,43 @@ void OnMouseMove(WPARAM wParam, LPARAM lParam)
     D2D1_POINT_2F p = ToCard((float)GET_X_LPARAM(lParam), (float)GET_Y_LPARAM(lParam));
     LayoutCompute();
 
+    // 左栏项目拖动排序：挪过阈值才算真在拖；贴到列表上下边时自动滚
+    if (g_ui.projDrag)
+    {
+        float dy = p.y - g_ui.projDragY0;
+        if (!g_ui.projDragMoved && (dy > 3.0f || dy < -3.0f)) g_ui.projDragMoved = true;
+
+        if (g_ui.projDragMoved)
+        {
+            const float viewH   = g_lay.list.bottom - g_lay.list.top;
+            const int   total   = (int)g_store.projects.size();
+            const int   maxScroll = (int)std::max(0.0f, (float)total * kRowH - viewH);
+
+            int scroll = g_ui.listScroll;
+            if (p.y < g_lay.list.top + 12.0f)         scroll -= 8;
+            else if (p.y > g_lay.list.bottom - 12.0f) scroll += 8;
+            if (scroll < 0) scroll = 0;
+            if (scroll > maxScroll) scroll = maxScroll;
+            if (scroll != g_ui.listScroll)
+            {
+                g_ui.listScroll = scroll;
+                RepaintAsync();
+            }
+
+            // 落点按「缝位」算：缝 0 在最前，缝 n 在最后
+            float rel = p.y - g_lay.list.top + (float)g_ui.listScroll;
+            int gap = 0;
+            if (rel > 0.0f) gap = (int)((rel + kRowH * 0.5f) / kRowH);
+            if (gap > total) gap = total;
+            if (gap != g_ui.projDragTo)
+            {
+                g_ui.projDragTo = gap;
+                RepaintAsync();
+            }
+        }
+        return;
+    }
+
     // 拖边改尺寸：以按下时的宽高为基准算偏移，拖左边/上边时对面那条边钉住不动
     if (g_ui.resizing)
     {
@@ -536,12 +573,19 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
         return;
     }
 
-    // 项目行
+    // 项目行：先选中，同时备着拖动排序（松手前没挪动就当普通点击）
     int index = -1;
     if (UiProjectRowAt(p.x, p.y, &index) >= 0)
     {
         StoreSelect(g_store.projects[index].id);
         g_ui.focus = kFocusEditor;
+
+        g_ui.projDrag      = true;
+        g_ui.projDragMoved = false;
+        g_ui.projDragFrom  = index;
+        g_ui.projDragTo    = index;
+        g_ui.projDragY0    = p.y;
+        SetCapture(g_hwnd);
         RepaintNow();
         return;
     }
@@ -597,6 +641,22 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
 
 void OnLButtonUp(WPARAM, LPARAM)
 {
+    // 左栏项目拖动排序：落在哪个缝就插到哪儿；没挪动则什么都不做
+    if (g_ui.projDrag)
+    {
+        bool moved = g_ui.projDragMoved;
+        int  from  = g_ui.projDragFrom;
+        int  gap   = g_ui.projDragTo;
+
+        g_ui.projDrag      = false;
+        g_ui.projDragMoved = false;
+        g_ui.projDragFrom  = -1;
+        g_ui.projDragTo    = -1;
+        ReleaseCapture();
+
+        if (moved) StoreMoveProject(from, gap);
+        RepaintNow();
+    }
     if (g_ui.resizing || g_ui.sideDrag)
     {
         g_ui.resizing = false;

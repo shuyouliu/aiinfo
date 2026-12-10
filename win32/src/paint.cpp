@@ -555,12 +555,13 @@ static void PaintSidebar(ID2D1RenderTarget* rt)
         D2D1_RECT_F row = Shift(D2D1::RectF(6, top, g_lay.sidebar.right - 6, top + kRowH - 2), ox, oy);
 
         bool active = (p.id == g_store.activeId);
+        const bool lifted = g_ui.projDragMoved && (i == g_ui.projDragFrom);
         if (active)
         {
             g_br.active->SetColor(ColActive());
             FillRoundRect(rt, row, 6.0f, g_br.active);
         }
-        else if (g_ui.hoverProj == i)
+        else if (lifted || g_ui.hoverProj == i)
         {
             g_br.hover->SetColor(ColHover());
             FillRoundRect(rt, row, 6.0f, g_br.hover);
@@ -623,6 +624,21 @@ static void PaintSidebar(ID2D1RenderTarget* rt)
             g_br.faint->SetColor(ColFgFaint());
             DrawTextBox(rt, D2D1::RectF(row.right - 28, row.top, row.right - 6, row.bottom),
                         countText, g_fmt.ui10, g_br.faint, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
+        }
+    }
+
+    // 拖动排序的落点提示：目标缝位画一条亮线（缝位等于原位时不必画）
+    if (g_ui.projDragMoved && g_ui.projDragFrom >= 0)
+    {
+        const int from = g_ui.projDragFrom;
+        const int gap  = g_ui.projDragTo;
+        if (gap != from && gap != from + 1)
+        {
+            float y = g_lay.list.top + (float)gap * kRowH - (float)g_ui.listScroll;
+            g_br.accent->SetColor(ColAccent());
+            D2D1_RECT_F line = Shift(
+                D2D1::RectF(8.0f, y - 1.5f, g_lay.sidebar.right - 8.0f, y + 1.5f), ox, oy);
+            FillRoundRect(rt, line, 1.5f, g_br.accent);
         }
     }
 

@@ -165,7 +165,9 @@ void DocSetText(const std::wstring& text, bool keepCaret)
     g_doc.layoutW = -1.0f;
     g_doc.scrollY = 0;
     InvalidateArcs();
-    g_doc.caret  = keepCaret ? (oldCaret <= (size_t)g_doc.starts.back() ? oldCaret : 0) : 0;
+    size_t maxCaret = (size_t)g_doc.starts.back();
+    if (maxCaret > 0) --maxCaret;
+    g_doc.caret  = keepCaret ? (oldCaret <= maxCaret ? oldCaret : 0) : 0;
     g_doc.anchor = g_doc.caret;
     DocEnsureLayout(g_lay.textArea.right - g_lay.textArea.left);
     g_ui.needRepaint = true;
@@ -274,7 +276,10 @@ size_t DocOffsetOf(int line, int col)
 
 void DocSetCaret(size_t pos, bool extend)
 {
+    // starts 最后一项是哨兵，值等于「文本长度 + 1」；光标最多停在文本末尾，
+    // 越过去就会让 substr 抛异常（编译时关了异常，等于直接退出进程）
     size_t maxPos = (size_t)g_doc.starts.back();
+    if (maxPos > 0) --maxPos;
     if (pos > maxPos) pos = maxPos;
     g_doc.caret = pos;
     if (!extend) g_doc.anchor = pos;
@@ -307,7 +312,9 @@ std::wstring DocSelectedText()
     DocSelRange(&from, &to);
     if (from == to) return std::wstring();
     std::wstring full = DocGetText();
+    if (from > full.size()) from = full.size();
     if (to > full.size()) to = full.size();
+    if (from >= to) return std::wstring();
     return full.substr(from, to - from);
 }
 
@@ -390,13 +397,15 @@ void DocBackspace()
 {
     size_t from, to;
     DocSelRange(&from, &to);
+    std::wstring full = DocGetText();
+    if (from > full.size()) from = full.size();
+    if (to > full.size()) to = full.size();
     if (from == to)
     {
         if (from == 0) return;
         from -= 1;
     }
     PushUndo();
-    std::wstring full = DocGetText();
     full = full.substr(0, from) + full.substr(to);
     SplitLines(full, g_doc.lines);
     g_doc.caret  = from;
@@ -409,14 +418,15 @@ void DocDeleteForward()
 {
     size_t from, to;
     DocSelRange(&from, &to);
+    std::wstring full = DocGetText();
+    if (from > full.size()) from = full.size();
+    if (to > full.size()) to = full.size();
     if (from == to)
     {
-        std::wstring full = DocGetText();
         if (to >= full.size()) return;
         to += 1;
     }
     PushUndo();
-    std::wstring full = DocGetText();
     full = full.substr(0, from) + full.substr(to);
     SplitLines(full, g_doc.lines);
     g_doc.caret  = from;
@@ -496,7 +506,9 @@ void DocPaste()
 void DocSelectAll()
 {
     g_doc.anchor = 0;
-    g_doc.caret  = (size_t)g_doc.starts.back();
+    size_t end = (size_t)g_doc.starts.back();
+    if (end > 0) --end;          // 哨兵是「长度 + 1」，全选终点是文本末尾
+    g_doc.caret  = end;
     g_ui.needRepaint = true;
 }
 

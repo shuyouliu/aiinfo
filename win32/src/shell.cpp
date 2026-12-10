@@ -39,7 +39,9 @@ enum : UINT {
 
     IDM_PROJ_RENAME  = 4101,
     IDM_PROJ_DUP     = 4102,
-    IDM_PROJ_DELETE  = 4103
+    IDM_PROJ_DELETE  = 4103,
+    IDM_PROJ_UP      = 4104,
+    IDM_PROJ_DOWN    = 4105
 };
 
 static const int kOpacities[] = { 35, 50, 65, 80, 90, 100 };
@@ -825,6 +827,10 @@ void ShowProjectMenu(int index)
     AppendMenuW(menu, MF_STRING, IDM_PROJ_RENAME, L"重命名");
     AppendMenuW(menu, MF_STRING, IDM_PROJ_DUP, L"复制为副本");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (index == 0 ? MF_GRAYED : 0), IDM_PROJ_UP, L"上移");
+    AppendMenuW(menu, MF_STRING | (index + 1 >= (int)g_store.projects.size() ? MF_GRAYED : 0),
+                IDM_PROJ_DOWN, L"下移");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (g_store.projects.size() <= 1 ? MF_GRAYED : 0),
                 IDM_PROJ_DELETE, L"删除项目");
 
@@ -842,6 +848,12 @@ void ShowProjectMenu(int index)
     }
     case IDM_PROJ_DUP:
         StoreDuplicateProject(id);
+        break;
+    case IDM_PROJ_UP:
+        StoreMoveProject(index, index - 1);
+        break;
+    case IDM_PROJ_DOWN:
+        StoreMoveProject(index, index + 2);
         break;
     case IDM_PROJ_DELETE:
         StoreDeleteProject(id);

@@ -234,6 +234,13 @@ struct UiState {
     // 页签
     float     pageScroll   = 0.0f;      // 页签栏横向滚动量（DIP）
     bool      pageDrag     = false;     // 正在拖动页签条（暂未做排序，保留给后续）
+
+    // 左栏项目拖动排序
+    bool      projDrag      = false;    // 在项目行上按住了，松手前都算候选拖动
+    bool      projDragMoved = false;    // 挪过阈值，才算真的在排序
+    int       projDragFrom  = -1;       // 被拖的项目下标
+    int       projDragTo    = -1;       // 目标缝位（0..项目数），缝位在行与行之间
+    float     projDragY0    = 0.0f;     // 按下时的纵坐标（卡片坐标）
 };
 
 // ------------------------------------------------------------------ 全局
@@ -305,6 +312,7 @@ void         StoreDeleteProject(const std::wstring& id);
 void         StoreDuplicateProject(const std::wstring& id);
 void         StoreRenameProject(const std::wstring& id, const std::wstring& name);
 void         StoreRenameActive(const std::wstring& name);
+void         StoreMoveProject(int from, int toGap);   // 把第 from 个项目插到缝位 toGap（0..n）
 std::wstring ActiveNameOr(const wchar_t* fallback);
 
 // 页
