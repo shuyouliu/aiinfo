@@ -214,6 +214,14 @@ void LoadConfigNow()
     g_cfg.y            = IniInt(L"Y", INT_MIN);
     g_cfg.miniX        = IniInt(L"MiniX", INT_MIN);
     g_cfg.miniY        = IniInt(L"MiniY", INT_MIN);
+
+    // 老配置只有一个位置：折叠态先沿用原来那个点，免得升级后胶囊自己跳走
+    if ((g_cfg.miniX == INT_MIN || g_cfg.miniY == INT_MIN) &&
+        g_cfg.x != INT_MIN && g_cfg.y != INT_MIN)
+    {
+        g_cfg.miniX = g_cfg.x;
+        g_cfg.miniY = g_cfg.y;
+    }
     g_cfg.cardW        = IniInt(L"CardW", (int)kCardW);
     g_cfg.cardH        = IniInt(L"CardH", (int)kCardH);
     g_cfg.sideW        = IniInt(L"SideW", (int)kSideW);
