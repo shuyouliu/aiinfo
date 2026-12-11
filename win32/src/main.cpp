@@ -26,6 +26,8 @@ SearchState  g_search;
 UiState      g_ui;
 SimpleEdit   g_nameEdit;
 SimpleEdit   g_pageEdit;
+SimpleEdit   g_quickEdit;
+int          g_quickEditIdx = -1;
 
 ID2D1Factory*        g_d2d = nullptr;
 IDWriteFactory*      g_dw  = nullptr;

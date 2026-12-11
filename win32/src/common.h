@@ -187,7 +187,8 @@ struct SearchState {
 };
 
 // ------------------------------------------------------------------ 界面状态
-enum FocusKind { kFocusNone = 0, kFocusSearch, kFocusName, kFocusEditor, kFocusPageName };
+enum FocusKind { kFocusNone = 0, kFocusSearch, kFocusName, kFocusEditor, kFocusPageName,
+                 kFocusQuickName };
 
 // 能拖的地方：四条边、四个角（角的返回值是两条边相或）、侧栏分隔条
 enum GrabKind {
@@ -269,6 +270,8 @@ extern SearchState g_search;
 extern UiState   g_ui;
 extern SimpleEdit  g_nameEdit;
 extern SimpleEdit  g_pageEdit;   // 页签名就地编辑
+extern SimpleEdit  g_quickEdit;  // 快捷方式名就地编辑
+extern int         g_quickEditIdx;  // 正在改名的快捷方式下标，-1 表示没在改
 
 extern ID2D1Factory*        g_d2d;
 extern IDWriteFactory*      g_dw;
@@ -534,9 +537,12 @@ void   UiGotoMatch(int index);
 // main.cpp
 void   ShowWindowMenu();
 void   ShowQuickMenu();                    // 项目快捷方式菜单（打开 / 添加 / 删除）
+void   StartQuickRename(int index);        // 芯片上就地改快捷方式名
 void   ShortcutRun(const Shortcut& sc);    // 执行一条快捷方式
 void   StoreAddShortcut(const Shortcut& sc);
 void   StoreRemoveShortcut(int index);
+void   StoreRenameShortcut(int index, const std::wstring& name);
+
 std::vector<Shortcut> ProbeCommonShortcuts();  // 扫描常用的 IDE / 工具目录，生成候选
 void   ShowEditorMenu(float x, float y);   // 卡片坐标
 void   ShowPageMenu(int tabIndex);

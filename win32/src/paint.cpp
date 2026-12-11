@@ -925,13 +925,48 @@ static void PaintPageBar(ID2D1RenderTarget* rt)
     for (size_t i = 0; i < g_lay.quickChips.size(); ++i)
     {
         D2D1_RECT_F r = Shift(g_lay.quickChips[i], ox, oy);
+        int scIdx = g_lay.quickIdx[i];
+        bool editing = (g_ui.focus == kFocusQuickName && g_quickEditIdx == scIdx);
         bool hot = (g_ui.hoverQuick == (int)i);
-        g_br.field->SetColor(hot ? ColHover() : ColField());
+        g_br.field->SetColor((hot || editing) ? ColHover() : ColField());
         FillRoundRect(rt, r, 5.0f, g_br.field);
-        g_br.dim->SetColor(hot ? ColFg() : ColFgDim());
-        const Shortcut& sc = p->shortcuts[(size_t)g_lay.quickIdx[i]];
-        DrawTextBox(rt, r, FitLabel(sc.name, (r.right - r.left) - 12.0f), g_fmt.ui12, g_br.dim,
-                    DWRITE_TEXT_ALIGNMENT_CENTER, false);
+
+        if (editing)
+        {
+            g_br.fg->SetColor(ColFg());
+            float availW = (r.right - r.left) - 12.0f;
+            int caret = g_quickEdit.caret;
+            if (caret > (int)g_quickEdit.text.size()) caret = (int)g_quickEdit.text.size();
+            if (caret < 0) caret = 0;
+            std::vector<float> xs = UiMeasure(g_fmt.ui12, g_quickEdit.text);
+            int from = g_quickEdit.viewFrom, to = g_quickEdit.viewTo;
+            UiWindow(xs, caret, availW, &from, &to);
+            g_quickEdit.viewFrom = from;
+            g_quickEdit.viewTo   = to;
+
+            std::wstring show = g_quickEdit.text.substr((size_t)from, (size_t)(to - from));
+            float x = r.left + 6.0f;
+            if (!show.empty())
+            {
+                DrawTextBox(rt, D2D1::RectF(x, r.top, x + availW, r.bottom), show,
+                            g_fmt.ui12, g_br.fg, DWRITE_TEXT_ALIGNMENT_LEADING, false);
+            }
+            g_br.accent->SetColor(ColAccent());
+            std::vector<float> xsShow = UiMeasure(g_fmt.ui12, show);
+            int col = caret - from;
+            if (col < 0) col = 0;
+            if (col > (int)show.size()) col = (int)show.size();
+            float cx = x + xsShow[(size_t)col] + 0.5f;
+            D2D1_RECT_F cur = D2D1::RectF(cx, r.top + 4, cx + 1.5f, r.bottom - 4);
+            rt->FillRectangle(&cur, g_br.accent);
+        }
+        else
+        {
+            g_br.dim->SetColor(hot ? ColFg() : ColFgDim());
+            const Shortcut& sc = p->shortcuts[(size_t)scIdx];
+            DrawTextBox(rt, r, FitLabel(sc.name, (r.right - r.left) - 12.0f), g_fmt.ui12, g_br.dim,
+                        DWRITE_TEXT_ALIGNMENT_CENTER, false);
+        }
     }
 
     // 右端「快捷」按钮

@@ -48,6 +48,7 @@ enum : UINT {
     IDM_QUICK_RUN_BASE  = 5000,   // 5000..5199 跑第 i 条快捷方式
     IDM_QUICK_ADD_BASE  = 5200,   // 5200..5399 从候选里加第 i 条
     IDM_QUICK_DEL_BASE  = 5400,   // 5400..5599 删第 i 条
+    IDM_QUICK_REN_BASE  = 5800,   // 5800..5999 改第 i 条的名字
     IDM_QUICK_PICK_FILE = 5700,
     IDM_QUICK_PICK_DIR  = 5701
 };
@@ -1135,9 +1136,14 @@ void ShowQuickMenu()
     if (!p->shortcuts.empty())
     {
         HMENU del = CreatePopupMenu();
+        HMENU ren = CreatePopupMenu();
         for (size_t i = 0; i < p->shortcuts.size() && i < 200; ++i)
+        {
             AppendMenuW(del, MF_STRING, IDM_QUICK_DEL_BASE + (UINT)i, p->shortcuts[i].name.c_str());
+            AppendMenuW(ren, MF_STRING, IDM_QUICK_REN_BASE + (UINT)i, p->shortcuts[i].name.c_str());
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)ren, L"重命名快捷方式");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)del, L"删除快捷方式");
     }
 
@@ -1171,6 +1177,11 @@ void ShowQuickMenu()
         StoreRemoveShortcut((int)i);
         return;
     }
+    if (cmd >= IDM_QUICK_REN_BASE && cmd < IDM_QUICK_REN_BASE + 200)
+    {
+        StartQuickRename((int)(cmd - IDM_QUICK_REN_BASE));
+        return;
+    }
     if (cmd == IDM_QUICK_PICK_FILE)
     {
         std::wstring f;
@@ -1180,6 +1191,7 @@ void ShowQuickMenu()
         s.name   = NameOfPath(f);
         s.kind   = 0;
         StoreAddShortcut(s);
+        StartQuickRename((int)cur->shortcuts.size() - 1);   // 加完就能直接改名字
         return;
     }
     if (cmd == IDM_QUICK_PICK_DIR)
@@ -1191,6 +1203,24 @@ void ShowQuickMenu()
         s.name   = NameOfPath(d);
         s.kind   = 1;
         StoreAddShortcut(s);
+        StartQuickRename((int)cur->shortcuts.size() - 1);
         return;
     }
+}
+
+// ------------------------------------------------------------------ 快捷方式就地改名
+// 不弹系统对话框：直接在页签栏那个芯片上改，回车确认、Esc 取消。
+void StartQuickRename(int index)
+{
+    Project* p = ActiveProject();
+    if (!p || index < 0 || index >= (int)p->shortcuts.size()) return;
+
+    g_quickEdit.text     = p->shortcuts[(size_t)index].name;
+    g_quickEdit.caret    = (int)g_quickEdit.text.size();
+    g_quickEdit.viewFrom = 0;
+    g_quickEdit.viewTo   = (int)g_quickEdit.text.size();
+    g_quickEdit.active   = true;
+    g_quickEditIdx       = index;
+    g_ui.focus           = kFocusQuickName;
+    RepaintNow();
 }

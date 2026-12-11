@@ -739,6 +739,25 @@ void StoreRemoveShortcut(int index)
     UiSetToast(L"已删除快捷方式：" + nm);
 }
 
+void StoreRenameShortcut(int index, const std::wstring& name)
+{
+    Project* p = ActiveProject();
+    if (!p || index < 0 || index >= (int)p->shortcuts.size()) return;
+    std::wstring nm = TrimStr(name);
+    if (nm.empty()) return;
+    Shortcut& sc = p->shortcuts[(size_t)index];
+    if (sc.name == nm) return;
+    std::wstring oldTarget = sc.target;
+    sc.name = nm;
+    // 常用库里同目标的条目跟着改，下次添加时名字一致
+    for (Shortcut& c : g_store.common)
+        if (c.target == oldTarget) c.name = nm;
+    p->updatedAt = NowMs();
+    StoreSaveNow();
+    InvalidateAll();
+    UiSetToast(L"已改名为：" + nm);
+}
+
 void StoreSaveNow()
 {
     FileWriteText(StorePathOf(), SerializeStore(), false);

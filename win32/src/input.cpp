@@ -142,6 +142,12 @@ void CommitNameEdits()
         if (g) StoreRenamePage(g->id, g_pageEdit.text);
         g_ui.focus = kFocusNone;
     }
+    else if (g_ui.focus == kFocusQuickName)
+    {
+        if (g_quickEditIdx >= 0) StoreRenameShortcut(g_quickEditIdx, g_quickEdit.text);
+        g_quickEditIdx = -1;
+        g_ui.focus = kFocusNone;
+    }
     else if (g_ui.focus == kFocusName)
     {
         StoreRenameActive(g_nameEdit.text);
@@ -153,6 +159,12 @@ void CommitNameEdits()
 static bool ClickStaysInEditBox(float x, float y)
 {
     if (g_ui.focus == kFocusName) return InRect(g_lay.nameBox, x, y);
+    if (g_ui.focus == kFocusQuickName)
+    {
+        int sc = -1;
+        int chip = UiQuickChipAt(x, y, &sc);
+        return chip >= 0 && sc == g_quickEditIdx;
+    }
     if (g_ui.focus == kFocusPageName)
     {
         int tab = UiPageTabAt(x, y);
@@ -424,7 +436,8 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
     bool shift = (wParam & MK_SHIFT) != 0;
 
     // 还在改名时点别处 = 确认改名（点在同一个框里就继续改）
-    if ((g_ui.focus == kFocusName || g_ui.focus == kFocusPageName) &&
+    if ((g_ui.focus == kFocusName || g_ui.focus == kFocusPageName ||
+         g_ui.focus == kFocusQuickName) &&
         !ClickStaysInEditBox(p.x, p.y))
     {
         CommitNameEdits();
@@ -553,6 +566,12 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
         }
         if (chip >= 0)
         {
+            // 正在改这个名字时点它自己：保持编辑，不要顺手把程序跑起来
+            if (g_ui.focus == kFocusQuickName && scIndex == g_quickEditIdx)
+            {
+                RepaintNow();
+                return;
+            }
             Project* pr = ActiveProject();
             if (pr && scIndex >= 0 && scIndex < (int)pr->shortcuts.size())
                 ShortcutRun(pr->shortcuts[(size_t)scIndex]);
@@ -983,6 +1002,42 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
         return 0;
     }
 
+    if (g_ui.focus == kFocusQuickName)
+    {
+        switch (wParam)
+        {
+        case VK_RETURN:
+        {
+            if (g_quickEditIdx >= 0) StoreRenameShortcut(g_quickEditIdx, g_quickEdit.text);
+            g_quickEditIdx = -1;
+            g_ui.focus = kFocusEditor;
+            RepaintNow();
+            return 0;
+        }
+        case VK_ESCAPE:
+        {
+            g_quickEditIdx = -1;
+            g_ui.focus = kFocusEditor;
+            RepaintNow();
+            return 0;
+        }
+        case VK_BACK:
+            SimpleEditBack(g_quickEdit);
+            RepaintNow();
+            return 0;
+        case VK_DELETE:
+            SimpleEditDelete(g_quickEdit);
+            RepaintNow();
+            return 0;
+        case VK_LEFT:  MoveSimpleCaret(g_quickEdit, -1); RepaintNow(); return 0;
+        case VK_RIGHT: MoveSimpleCaret(g_quickEdit, 1);  RepaintNow(); return 0;
+        case VK_HOME:  g_quickEdit.caret = 0; RepaintNow(); return 0;
+        case VK_END:   g_quickEdit.caret = (int)g_quickEdit.text.size(); RepaintNow(); return 0;
+        default: break;
+        }
+        return 0;
+    }
+
     // 编辑区
     if (ctrl)
     {
@@ -1044,6 +1099,13 @@ void OnChar(WPARAM wParam)
         RepaintNow();
         return;
     }
+    if (g_ui.focus == kFocusQuickName)
+    {
+        if (ch == L'\n') return;
+        SimpleEditInsert(g_quickEdit, std::wstring(1, ch));
+        RepaintNow();
+        return;
+    }
     if (g_ui.focus == kFocusEditor)
     {
         if (ch == L'\r') ch = L'\n';
@@ -1079,6 +1141,7 @@ void OnImeComposition(LPARAM lParam)
             else if (g_ui.focus == kFocusSearch) { SimpleEditInsert(g_search.edit, result); UiSearchRun(); }
             else if (g_ui.focus == kFocusName)   SimpleEditInsert(g_nameEdit, result);
             else if (g_ui.focus == kFocusPageName) SimpleEditInsert(g_pageEdit, result);
+            else if (g_ui.focus == kFocusQuickName) SimpleEditInsert(g_quickEdit, result);
 
             RepaintNow();
         }
