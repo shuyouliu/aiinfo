@@ -999,7 +999,7 @@ static void PaintMini(ID2D1RenderTarget* rt)
     }
 
     D2D1_ELLIPSE dot = D2D1::Ellipse(
-        D2D1::Point2F(ox + kMiniW * 0.5f, oy + kMiniH * 0.5f), 3.0f, 3.0f);
+        D2D1::Point2F(ox + kMiniW * 0.5f, oy + kMiniH * 0.5f), 2.0f, 2.0f);
     g_br.accent->SetColor(ColAccent());
     rt->FillEllipse(&dot, g_br.accent);
 }

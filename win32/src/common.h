@@ -21,12 +21,12 @@ constexpr wchar_t kAppSlug[] = L"AsanInfo";
 // ------------------------------------------------------------------ 尺寸（DIP）
 constexpr float kCardW      = 540.0f;   // 展开态卡片宽
 constexpr float kCardH      = 660.0f;   // 展开态卡片高
-constexpr float kMiniW      = 72.0f;    // 折叠态小胶囊宽（只有一个圆点）
-constexpr float kMiniH      = 28.0f;
+constexpr float kMiniW      = 36.0f;    // 折叠态小胶囊宽（只有一个圆点）
+constexpr float kMiniH      = 14.0f;
 constexpr float kPadExpand  = 26.0f;    // 展开态四周留给阴影
-constexpr float kPadMini    = 8.0f;
+constexpr float kPadMini    = 5.0f;
 constexpr float kRadius     = 16.0f;
-constexpr float kRadiusMini = 14.0f;    // 折叠态小胶囊圆角（正好是个胶囊）
+constexpr float kRadiusMini = 7.0f;     // 折叠态小胶囊圆角（正好是个胶囊）
 
 constexpr float kTitleH     = 38.0f;
 constexpr float kSearchPad  = 8.0f;
