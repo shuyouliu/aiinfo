@@ -671,21 +671,26 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     LayoutCompute();
 
     int posX, posY;
-    if (g_cfg.x != INT_MIN && g_cfg.y != INT_MIN)
     {
-        posX = g_cfg.x;
-        posY = g_cfg.y;
-    }
-    else
-    {
-        RECT work = { 0, 0, 1440, 900 };
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-        posX = work.right - (int)g_lay.winW - (int)(40 * g_s);
-        posY = work.top + (int)(40 * g_s);
-        if (posX < work.left) posX = work.left;
-        if (posY < work.top)  posY = work.top;
-        g_cfg.x = posX;
-        g_cfg.y = posY;
+        // 折叠态用胶囊自己的坐标，展开态用卡片坐标
+        int* px = g_cfg.collapsed ? &g_cfg.miniX : &g_cfg.x;
+        int* py = g_cfg.collapsed ? &g_cfg.miniY : &g_cfg.y;
+        if (*px != INT_MIN && *py != INT_MIN)
+        {
+            posX = *px;
+            posY = *py;
+        }
+        else
+        {
+            RECT work = { 0, 0, 1440, 900 };
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+            posX = work.right - (int)g_lay.winW - (int)(40 * g_s);
+            posY = work.top + (int)(40 * g_s);
+            if (posX < work.left) posX = work.left;
+            if (posY < work.top)  posY = work.top;
+            *px = posX;
+            *py = posY;
+        }
     }
 
     DWORD exStyle = WS_EX_LAYERED | WS_EX_TOOLWINDOW;

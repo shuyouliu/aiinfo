@@ -87,8 +87,10 @@ struct Config {
     int  theme        = 0;              // 0 深色 1 浅色
     int  opacity      = 92;             // 20..100
     int  autoStart    = 0;
-    int  x            = INT_MIN;
+    int  x            = INT_MIN;         // 展开态卡片左上角（物理像素）
     int  y            = INT_MIN;
+    int  miniX        = INT_MIN;         // 折叠小胶囊的位置，和卡片分开存，互不影响
+    int  miniY        = INT_MIN;
     int  cardW        = (int)kCardW;     // 展开态卡片宽（拖边改）
     int  cardH        = (int)kCardH;
     int  sideW        = (int)kSideW;     // 左栏宽（拖分隔条改）

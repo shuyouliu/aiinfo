@@ -212,6 +212,8 @@ void LoadConfigNow()
     g_cfg.autoStart    = IniInt(L"AutoStart", 0);
     g_cfg.x            = IniInt(L"X", INT_MIN);
     g_cfg.y            = IniInt(L"Y", INT_MIN);
+    g_cfg.miniX        = IniInt(L"MiniX", INT_MIN);
+    g_cfg.miniY        = IniInt(L"MiniY", INT_MIN);
     g_cfg.cardW        = IniInt(L"CardW", (int)kCardW);
     g_cfg.cardH        = IniInt(L"CardH", (int)kCardH);
     g_cfg.sideW        = IniInt(L"SideW", (int)kSideW);
@@ -246,6 +248,8 @@ void SaveConfigNow()
     IniSet(L"AutoStart", g_cfg.autoStart);
     IniSet(L"X", g_cfg.x);
     IniSet(L"Y", g_cfg.y);
+    IniSet(L"MiniX", g_cfg.miniX);
+    IniSet(L"MiniY", g_cfg.miniY);
     IniSet(L"CardW", g_cfg.cardW);
     IniSet(L"CardH", g_cfg.cardH);
     IniSet(L"SideW", g_cfg.sideW);
@@ -372,13 +376,16 @@ void LAYOUT_ApplyToWindow(bool reposition)
     int x, y;
     if (reposition)
     {
-        x = g_cfg.x;
-        y = g_cfg.y;
+        // 展开卡片和折叠胶囊各存一套坐标：切形态就跳回自己上次待的地方
+        int* px = g_cfg.collapsed ? &g_cfg.miniX : &g_cfg.x;
+        int* py = g_cfg.collapsed ? &g_cfg.miniY : &g_cfg.y;
+        x = *px;
+        y = *py;
         if (x == INT_MIN || y == INT_MIN)
         {
             DefaultPosition(&x, &y);
-            g_cfg.x = x;
-            g_cfg.y = y;
+            *px = x;
+            *py = y;
         }
     }
     else
@@ -432,7 +439,7 @@ void ToggleCollapsed(bool collapsed)
 {
     if (g_cfg.collapsed == collapsed) return;
     g_cfg.collapsed = collapsed;
-    LAYOUT_ApplyToWindow(false);
+    LAYOUT_ApplyToWindow(true);    // 换形态就换到该形态自己的坐标
     SaveConfigNow();
 }
 
@@ -618,8 +625,8 @@ void ShowWindowMenu()
     {
         int x, y;
         DefaultPosition(&x, &y);
-        g_cfg.x = x;
-        g_cfg.y = y;
+        if (g_cfg.collapsed) { g_cfg.miniX = x; g_cfg.miniY = y; }
+        else                 { g_cfg.x = x;     g_cfg.y = y; }
         SetWindowPos(g_hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         SaveConfigNow();
         break;

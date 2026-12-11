@@ -716,8 +716,16 @@ void OnLButtonUp(WPARAM, LPARAM)
         {
             RECT rc;
             GetWindowRect(g_hwnd, &rc);
-            g_cfg.x = rc.left;
-            g_cfg.y = rc.top;
+            if (g_lay.mini)   // 折叠态和展开态各记各的位置
+            {
+                g_cfg.miniX = rc.left;
+                g_cfg.miniY = rc.top;
+            }
+            else
+            {
+                g_cfg.x = rc.left;
+                g_cfg.y = rc.top;
+            }
             SaveConfigNow();
         }
     }
