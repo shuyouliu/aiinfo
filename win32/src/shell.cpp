@@ -23,6 +23,8 @@ enum : UINT {
     IDM_HISTORY_CLEAR = 2071,
     IDM_DATADIR       = 2072,
     IDM_DATADIR_OPEN  = 2073,
+    IDM_SHOT          = 2080,      // 立刻截屏
+    IDM_SHOT_KEY      = 2081,      // 全局 F10 开关
     IDM_EXIT       = 2090,
 
     IDM_ED_COPY_SEL  = 3001,
@@ -214,6 +216,7 @@ void LoadConfigNow()
     g_cfg.y            = IniInt(L"Y", INT_MIN);
     g_cfg.miniX        = IniInt(L"MiniX", INT_MIN);
     g_cfg.miniY        = IniInt(L"MiniY", INT_MIN);
+    g_cfg.shotKey      = IniInt(L"ShotKey", 1) != 0 ? 1 : 0;
 
     // 老配置只有一个位置：折叠态先沿用原来那个点，免得升级后胶囊自己跳走
     if ((g_cfg.miniX == INT_MIN || g_cfg.miniY == INT_MIN) &&
@@ -258,6 +261,7 @@ void SaveConfigNow()
     IniSet(L"Y", g_cfg.y);
     IniSet(L"MiniX", g_cfg.miniX);
     IniSet(L"MiniY", g_cfg.miniY);
+    IniSet(L"ShotKey", g_cfg.shotKey);
     IniSet(L"CardW", g_cfg.cardW);
     IniSet(L"CardH", g_cfg.cardH);
     IniSet(L"SideW", g_cfg.sideW);
@@ -508,6 +512,11 @@ void ShowWindowMenu()
     AppendMenuW(menu, MF_STRING | (g_cfg.collapsed ? MF_CHECKED : 0), IDM_COLLAPSE, L"折叠为小条");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+    AppendMenuW(menu, MF_STRING, IDM_SHOT, L"截屏（F10）");
+    AppendMenuW(menu, MF_STRING | (g_cfg.shotKey ? MF_CHECKED : 0), IDM_SHOT_KEY,
+                L"F10 全局截屏（任何窗口下都生效）");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
     HMENU theme = CreatePopupMenu();
     AppendMenuW(theme, MF_STRING | (g_cfg.theme == 0 ? MF_CHECKED : 0), IDM_THEME_DARK, L"深色");
     AppendMenuW(theme, MF_STRING | (g_cfg.theme == 1 ? MF_CHECKED : 0), IDM_THEME_LIGHT, L"浅色");
@@ -586,6 +595,24 @@ void ShowWindowMenu()
         break;
     case IDM_COLLAPSE:
         ToggleCollapsed(!g_cfg.collapsed);
+        break;
+    case IDM_SHOT:
+        ShotTake();
+        break;
+    case IDM_SHOT_KEY:
+        g_cfg.shotKey = g_cfg.shotKey ? 0 : 1;
+        if (g_cfg.shotKey)
+        {
+            bool ok = ShotHotkeyRegister(g_hwnd);
+            UiSetToast(ok ? L"F10 截屏已开启" : L"F10 注册失败：可能被别的程序占用了");
+        }
+        else
+        {
+            ShotHotkeyUnregister(g_hwnd);
+            UiSetToast(L"F10 截屏已关闭");
+        }
+        SaveConfigNow();
+        RepaintNow();
         break;
     case IDM_THEME_DARK:
         g_cfg.theme = 0;

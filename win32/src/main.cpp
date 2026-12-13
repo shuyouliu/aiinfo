@@ -542,6 +542,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
     }
 
+    case WM_HOTKEY:
+        if (wParam == kShotHotkeyId)
+        {
+            ShotTake();
+            return 0;
+        }
+        break;
+
     case WM_TRAYICON:
         if (LOWORD(lParam) == WM_RBUTTONUP || LOWORD(lParam) == WM_LBUTTONUP ||
             LOWORD(lParam) == WM_CONTEXTMENU)
@@ -568,6 +576,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_DESTROY:
         KillTimer(hwnd, 1);
         KillTimer(hwnd, 2);
+        ShotHotkeyUnregister(hwnd);
         HistoryWindowClose();
         StoreSyncActiveText();
         HistoryFlush();
@@ -711,6 +720,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     RepaintNow();
     AddTrayIcon();
     SetTimer(g_hwnd, 1, 200, nullptr);
+
+    // 全局 F10 截屏（可在菜单里关掉）
+    if (g_cfg.shotKey) ShotHotkeyRegister(g_hwnd);
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0)

@@ -91,6 +91,7 @@ struct Config {
     int  y            = INT_MIN;
     int  miniX        = INT_MIN;         // 折叠小胶囊的位置，和卡片分开存，互不影响
     int  miniY        = INT_MIN;
+    int  shotKey      = 1;               // 1 = 全局 F10 截屏
     int  cardW        = (int)kCardW;     // 展开态卡片宽（拖边改）
     int  cardH        = (int)kCardH;
     int  sideW        = (int)kSideW;     // 左栏宽（拖分隔条改）
@@ -559,6 +560,13 @@ void   AddTrayIcon();
 void   RemoveTrayIcon();
 void   DoExport(bool all);
 int    MatchCountOf(const std::wstring& body, const std::wstring& needle);
+
+// shot.cpp —— F10 截屏
+constexpr UINT kShotHotkeyId = 0x5A10;
+void   ShotTake();                        // 抓全屏 → 存 PNG → 进剪贴板 → toast
+bool   ShotHotkeyRegister(HWND hwnd);     // 注册全局 F10
+void   ShotHotkeyUnregister(HWND hwnd);
+bool   ShotHotkeyActive();
 
 // input.cpp
 void    UpdateImeWindow();

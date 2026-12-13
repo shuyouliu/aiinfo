@@ -83,6 +83,7 @@ $flags = @(
     '-fno-asynchronous-unwind-tables',
     '-ld2d1',
     '-ldwrite',
+    '-lwindowscodecs',
     '-limm32',
     '-lcomdlg32',
     '-lshell32',

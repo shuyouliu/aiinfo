@@ -908,6 +908,13 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
         return 0;
     }
 
+    // 全局 F10 没注册成功时（关掉了或被人占了），窗口里按 F10 也能截
+    if (wParam == VK_F10 && !ShotHotkeyActive())
+    {
+        ShotTake();
+        return 0;
+    }
+
     if (g_ui.focus == kFocusSearch)
     {
         switch (wParam)
