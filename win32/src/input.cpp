@@ -694,6 +694,9 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
 
 void OnLButtonUp(WPARAM, LPARAM)
 {
+    // 账号行拖动排序：松手才落盘
+    if (AccViewOn()) AccViewDrop();
+
     // 左栏项目拖动排序：落在哪个缝就插到哪儿；没挪动则什么都不做
     if (g_ui.projDrag)
     {

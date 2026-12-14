@@ -146,6 +146,9 @@ static std::vector<int>          g_accRows;         // 过滤后的账号下标
 static std::wstring              g_accFilter;
 static SimpleEdit                g_accSearchEdit;
 static std::vector<std::wstring> g_accChecked;      // 勾选的账号 id（跟项目走，切项目清空）
+static int                       g_accDragFrom = -1;  // 正在拖的行（项目 accounts 下标）
+static float                     g_accDragY0 = 0;
+static bool                      g_accDragMoved = false;
 
 // ================================================================== CSV
 
@@ -1178,6 +1181,40 @@ static void ToggleChecked(const std::wstring& id, bool on)
     if (!on && it != g_accChecked.end()) g_accChecked.erase(it);
 }
 
+// 已卖的排到后面：两组内部保持原来的先后（拖出来的顺序不会被抹掉）
+static bool AccSortSoldLast(std::vector<Account>& list)
+{
+    if (list.size() < 2) return false;
+
+    bool seenSold = false;
+    bool need = false;
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        if (list[i].sell) seenSold = true;
+        else if (seenSold) { need = true; break; }
+    }
+    if (!need) return false;
+
+    std::wstring selId, expId;
+    if (g_accSel >= 0 && g_accSel < (int)list.size()) selId = list[(size_t)g_accSel].id;
+    if (g_accExp >= 0 && g_accExp < (int)list.size()) expId = list[(size_t)g_accExp].id;
+
+    std::vector<Account> out;
+    out.reserve(list.size());
+    for (const Account& a : list) if (!a.sell) out.push_back(a);
+    for (const Account& a : list) if (a.sell) out.push_back(a);
+    list.swap(out);
+
+    g_accSel = -1;
+    g_accExp = -1;
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        if (!selId.empty() && list[i].id == selId) g_accSel = (int)i;
+        if (!expId.empty() && list[i].id == expId) g_accExp = (int)i;
+    }
+    return true;
+}
+
 static void RebuildRows()
 {
     g_accRows.clear();
@@ -1215,6 +1252,7 @@ void AccViewRefresh()
         else g_accChecked.erase(g_accChecked.begin() + (long long)i);
     }
 
+    if (AccSortSoldLast(list)) StoreSaveAsync();
     RebuildRows();
     if (g_accSel >= (int)list.size()) g_accSel = (int)list.size() - 1;
     if (g_accExp >= (int)list.size()) g_accExp = -1;
@@ -1233,6 +1271,7 @@ void AccViewSet(bool on)
     }
     else
     {
+        if (g_accDragFrom >= 0) { g_accDragFrom = -1; g_accDragMoved = false; ReleaseCapture(); }
         if (g_ed && IsWindow(g_ed)) DestroyWindow(g_ed);
         if (g_sell && IsWindow(g_sell)) DestroyWindow(g_sell);
         g_ui.focus = kFocusEditor;
@@ -1499,19 +1538,22 @@ void AccViewPaint(ID2D1RenderTarget* rt)
                 rt->DrawRectangle(&inner, g_br.dim, 1.0f);
             }
 
-            // 账号
+            // 账号 + 备注放同一行：账号加粗，备注淡一档跟在后面（放不下就裁掉）
             float textL = box.right + 7.0f;
             float textR = r.right - 44.0f;
             g_br.fg->SetColor(ColFg());
-            DrawTextBox(rt, D2D1::RectF(textL, r.top + 4, textR, r.top + 22),
+            DrawTextBox(rt, D2D1::RectF(textL, r.top + 8, textR, r.top + 26),
                         a.account, g_fmt.ui12b, g_br.fg, DWRITE_TEXT_ALIGNMENT_LEADING, true);
-
-            // 备注（第二行，淡一点）
             if (!a.note.empty())
             {
-                g_br.faint->SetColor(ColFgFaint());
-                DrawTextBox(rt, D2D1::RectF(textL, r.top + 20, textR, r.top + 36),
-                            a.note, g_fmt.ui10, g_br.faint, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+                std::vector<float> xs = UiMeasure(g_fmt.ui12b, a.account);
+                float noteX = textL + (xs.empty() ? 0.0f : xs.back()) + 8.0f;
+                if (noteX < textR - 16.0f)
+                {
+                    g_br.faint->SetColor(ColFgFaint());
+                    DrawTextBox(rt, D2D1::RectF(noteX, r.top + 8, textR, r.top + 26),
+                                a.note, g_fmt.ui10, g_br.faint, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+                }
             }
 
             // 卖状态
@@ -2064,8 +2106,85 @@ static bool InRect(const D2D1_RECT_F& r, float x, float y)
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 }
 
+// 拖动排序：把正在拖的账号插到光标所在的缝（松手后再把已卖的排回后面）
+static void AccDragTo(float y)
+{
+    std::vector<Account>& list = AccList();
+    int from = g_accDragFrom;
+    if (from < 0 || from >= (int)list.size()) return;
+
+    std::vector<RowBox> rows;
+    BuildRowBoxes(&rows);
+    if (rows.empty()) return;
+
+    int gap = (int)rows.size();
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        if (y < (rows[i].top + rows[i].bottom) * 0.5f) { gap = (int)i; break; }
+    }
+
+    int pos = (gap >= (int)rows.size()) ? (int)list.size() : g_accRows[(size_t)gap];
+    if (pos > from) --pos;
+    if (pos < 0) pos = 0;
+    if (pos > (int)list.size() - 1) pos = (int)list.size() - 1;
+    if (pos == from) return;
+
+    std::wstring dragId = list[(size_t)from].id;
+    std::wstring expId;
+    if (g_accExp >= 0 && g_accExp < (int)list.size()) expId = list[(size_t)g_accExp].id;
+
+    Account a = list[(size_t)from];
+    list.erase(list.begin() + from);
+    list.insert(list.begin() + pos, a);
+
+    RebuildRows();          // 拖动过程中不排序，免得手上这行自己跳走
+    g_accSel = -1;
+    g_accExp = -1;
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+        if (list[i].id == dragId) g_accSel = (int)i;
+        if (!expId.empty() && list[i].id == expId) g_accExp = (int)i;
+    }
+    if (g_accSel >= 0) g_accDragFrom = g_accSel;
+    RepaintNow();
+}
+
+void AccViewDrop()
+{
+    if (g_accDragFrom < 0) return;
+    bool moved = g_accDragMoved;
+    g_accDragFrom  = -1;
+    g_accDragMoved = false;
+    ReleaseCapture();
+    if (moved)
+    {
+        AccTouch();
+        AccViewRefresh();   // 顺带把已卖的排回后面
+        RepaintNow();
+    }
+    else
+    {
+        // 没拖动，只是点了一下：这时候才展开/收起，拖完松手不会乱跳
+        if (g_accSel >= 0)
+        {
+            g_accExp = (g_accExp == g_accSel) ? -1 : g_accSel;
+            RebuildRows();
+            RepaintNow();
+        }
+    }
+}
+
 void AccViewMove(float x, float y)
 {
+    // 按住拖动账号行：超过 6 DIP 才算拖，免得点一下也被当排序
+    if (g_accDragFrom >= 0)
+    {
+        float dy = y - g_accDragY0;
+        if (dy < 0) dy = -dy;
+        if (!g_accDragMoved && dy > 6.0f) g_accDragMoved = true;
+        if (g_accDragMoved) { AccDragTo(y); return; }
+    }
+
     int hover = -1;
     bool hoverChk = false;
     std::vector<RowBox> rows;
@@ -2156,7 +2275,10 @@ bool AccViewClick(float x, float y, bool dbl)
             else
             {
                 g_accSel = rb.idx;
-                g_accExp = (g_accExp == rb.idx) ? -1 : rb.idx;
+                g_accDragFrom  = rb.idx;
+                g_accDragY0    = y;
+                g_accDragMoved = false;
+                SetCapture(g_hwnd);
             }
             AccViewRefresh();
             RepaintNow();
@@ -2474,6 +2596,23 @@ void AccSelfTest()
 
         AccImportStat none = AccImportApply(&fresh, std::wstring(L"   "));
         check(none.added == 0 && fresh.size() == 1, L"导入：空文件不炸");
+    }
+
+    // 卖出排序 + 单行显示
+    {
+        std::vector<Account> lst;
+        for (int i = 0; i < 4; ++i)
+        {
+            Account a;
+            a.id = L"s" + FormatInt(i);
+            a.account = L"acc" + FormatInt(i);
+            a.sell = (i == 1 || i == 3);
+            lst.push_back(a);
+        }
+        check(AccSortSoldLast(lst), L"排序：有已卖的就要重排");
+        check(lst.size() == 4 && lst[0].account == L"acc0" && lst[1].account == L"acc2" &&
+              lst[2].account == L"acc1" && lst[3].account == L"acc3", L"排序：未卖在前已卖在后，组内不乱");
+        check(!AccSortSoldLast(lst), L"排序：已经排好就不动");
     }
 
     // 快捷执行

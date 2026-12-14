@@ -394,6 +394,7 @@ void                  AccViewPaint(ID2D1RenderTarget* rt);
 bool                  AccViewClick(float x, float y, bool dbl);
 bool                  AccViewRClick(float x, float y);
 void                  AccViewMove(float x, float y);
+void                  AccViewDrop();             // 松开左键：结束拖动排序
 bool                  AccViewWheel(float x, float y, int delta);
 bool                  AccViewKey(WPARAM vk, bool ctrl);
 void                  AccViewChar(wchar_t ch);
