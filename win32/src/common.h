@@ -116,11 +116,29 @@ struct Shortcut {
     int          kind = 0;
 };
 
+// 账号台账：账号 + 密码 + 备注 + 卖状态（Y/N），卖状态每次变更追加一条历史
+struct AccHistEntry {
+    long long    t    = 0;          // 变更时间（毫秒）
+    bool         to   = false;      // 变更后的卖状态：true=已卖(Y) false=未卖(N)
+    std::wstring note;              // 这次变更的说明，可以为空
+};
+
+struct Account {
+    std::wstring id;
+    std::wstring account;
+    std::wstring password;
+    std::wstring note;
+    bool         sell = false;      // 卖状态：true=已卖(Y) false=未卖(N)
+    long long    updatedAt = 0;
+    std::vector<AccHistEntry> hist;
+};
+
 struct Project {
     std::wstring id;
     std::wstring name;
     std::vector<DocPage> pages;
     std::vector<Shortcut> shortcuts;
+    std::vector<Account> accounts;      // 账号跟着项目走：点哪个项目就看哪个项目的账号
     long long    updatedAt = 0;
 };
 
@@ -193,7 +211,7 @@ struct SearchState {
 
 // ------------------------------------------------------------------ 界面状态
 enum FocusKind { kFocusNone = 0, kFocusSearch, kFocusName, kFocusEditor, kFocusPageName,
-                 kFocusQuickName };
+                 kFocusQuickName, kFocusAccSearch };
 
 // 能拖的地方：四条边、四个角（角的返回值是两条边相或）、侧栏分隔条
 enum GrabKind {
@@ -210,7 +228,7 @@ enum ButtonId {
     kBtnMenu, kBtnCollapse, kBtnExpand,
     kBtnScope, kBtnNewProject,
     kBtnCopyAll, kBtnExportOne, kBtnExportAll,
-    kBtnAddPage,
+    kBtnAddPage, kBtnAccTab,
     kBtnCount
 };
 
@@ -361,33 +379,31 @@ std::wstring AllToText();
 std::wstring SafeFileName(const std::wstring& s);
 bool         ExportTextDialog(const std::wstring& suggest, const std::wstring& body);
 
-// ------------------------------------------------------------------ 账号管理（accounts.cpp）
-// 一个账号 = 账号 + 密码 + 备注 + 卖状态（Y/N）。
-// 卖状态每变一次就追加一条历史（带说明），历史只追加不覆盖。
-struct AccHistEntry {
-    long long    t    = 0;          // 变更时间（毫秒）
-    bool         to   = false;      // 变更后的卖状态：true=已卖(Y) false=未卖(N)
-    std::wstring note;              // 这次变更的说明，可以为空
-};
+// ------------------------------------------------------------------ 账号（accounts.cpp）
+// 数据和界面都跟着项目走：存 projects.json 的 accounts，正文区切到「账号」页签看列表。
+void                  AccInit();                 // 启动时把旧的 data\accounts.json 并进当前项目（只做一次）
+std::vector<Account>& AccList();                 // 当前项目的账号
+Account*              AccAt(int index);
+void                  AccAppendHist(Account& a, bool to, const std::wstring& note); // 状态真变了才记
 
-struct Account {
-    std::wstring id;
-    std::wstring account;
-    std::wstring password;
-    std::wstring note;
-    bool         sell = false;      // 卖状态：true=已卖(Y) false=未卖(N)
-    long long    updatedAt = 0;
-    std::vector<AccHistEntry> hist;
-};
-
-void                  AccLoad();                 // 读 data\accounts.json
-void                  AccSaveNow();              // 立即写盘（.tmp + 原子替换）
-std::vector<Account>& AccList();
-std::wstring          AccFilePath();
-void                  AccShowWindow();           // 打开账号管理窗口
-void                  AccWindowClose();
-bool                  g_accWndAlive();
-void                  AccSelfTest();             // 逻辑自检（不开窗口），报告写 data\acc-selftest.txt
+bool                  AccViewOn();               // 正文区是否在「账号」页
+void                  AccViewSet(bool on);
+void                  AccViewLayout();           // LayoutCompute 之后算矩形
+void                  AccViewPaint(ID2D1RenderTarget* rt);
+bool                  AccViewClick(float x, float y, bool dbl);
+bool                  AccViewRClick(float x, float y);
+void                  AccViewMove(float x, float y);
+bool                  AccViewWheel(float x, float y, int delta);
+bool                  AccViewKey(WPARAM vk, bool ctrl);
+void                  AccViewChar(wchar_t ch);
+void                  AccViewText(const std::wstring& text);
+void                  AccViewRefresh();          // 数据变了：重算列表、重画
+void                  AccViewDropDialogs();      // 关掉编辑/改卖/设置执行命令三个弹窗
+void                  AccViewOpenExecCmd();     // 直接弹「设置账号执行命令」
+int                   AccViewCount();
+bool                  AccViewSearchFocus();
+std::wstring          AccViewStatusText();       // 状态栏那行
+void                  AccSelfTest();             // 逻辑自检（不碰真实数据），报告写 data\acc-selftest.txt
 
 // ------------------------------------------------------------------ 修改历史（history.cpp）
 struct HistEntry {
@@ -485,6 +501,12 @@ struct Layout {
     std::vector<int> quickIdx;             // 与 quickChips 对应的 shortcuts 下标
     D2D1_RECT_F editor{}, gutter{}, textArea{};
     D2D1_RECT_F scrollTrack{};          // 滚动条槽（卡片坐标）
+    // 账号页（正文区切换成账号列表时用）
+    D2D1_RECT_F accTab{};               // 页签栏最左边常驻的「账号」页签
+    D2D1_RECT_F accSearchRow{}, accSearch{}, accCount{}, accChkShow{};
+    D2D1_RECT_F accList{}, accActions{};
+    std::vector<D2D1_RECT_F> accBtns;   // 新增/编辑/改卖/执行/复制/导出/导入
+    float accScrollMax = 0.0f;
     D2D1_RECT_F status{}, statusText{}, btnCopyAll{}, btnExportOne{}, btnExportAll{};
     D2D1_RECT_F miniBtn{};              // 折叠态整块胶囊（点它就展开）
 };

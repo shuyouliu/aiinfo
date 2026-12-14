@@ -25,8 +25,8 @@ enum : UINT {
     IDM_DATADIR_OPEN  = 2073,
 IDM_SHOT          = 2080,      // 立刻截屏
     IDM_SHOT_KEY      = 2081,      // 全局 F10 开关
-    IDM_ACCOUNTS      = 2100,      // 账号管理…
-    IDM_ACC_LOGIN_EXE = 2101,
+    IDM_ACCOUNTS      = 2100,      // 切到「账号」页（本项目）
+    IDM_ACC_EXEC_CMD  = 2101,      // 设置账号执行命令…
     IDM_EXIT       = 2090,
 
     IDM_ED_COPY_SEL  = 3001,
@@ -562,7 +562,9 @@ void ShowWindowMenu()
     AppendMenuW(menu, MF_STRING, IDM_HISTORY_CLEAR, L"清空本页历史");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-    AppendMenuW(menu, MF_STRING, IDM_ACCOUNTS, L"账号管理…");
+    AppendMenuW(menu, MF_STRING | (AccViewOn() ? MF_CHECKED : 0), IDM_ACCOUNTS,
+                L"账号（本项目）");
+    AppendMenuW(menu, MF_STRING, IDM_ACC_EXEC_CMD, L"设置账号执行命令…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     HMENU data = CreatePopupMenu();
@@ -661,7 +663,11 @@ void ShowWindowMenu()
         HistoryClearForActive();
         break;
     case IDM_ACCOUNTS:
-        AccShowWindow();
+        AccViewSet(!AccViewOn());
+        RepaintNow();
+        break;
+    case IDM_ACC_EXEC_CMD:
+        AccViewOpenExecCmd();
         break;
     case IDM_DATADIR:
         if (PickStoreDir())

@@ -577,7 +577,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         KillTimer(hwnd, 1);
         KillTimer(hwnd, 2);
 ShotHotkeyUnregister(hwnd);
-        AccWindowClose();
+        AccViewDropDialogs();
         HistoryWindowClose();
         StoreSyncActiveText();
         HistoryFlush();
@@ -648,8 +648,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     // 数据：项目 + 当前页文本
     StoreLoad();
 
-    // 账号库（data\accounts.json）
-    AccLoad();
+    // 账号是项目的一部分：数据在 projects.json 里，旧版 data\accounts.json 顺手并进来
+    AccInit();
 
     // 自检模式：只跑数据层，不开窗口，结果写 data\acc-selftest.txt
     {
@@ -735,13 +735,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 // 全局 F10 截屏（可在菜单里关掉）
     if (g_cfg.shotKey) ShotHotkeyRegister(g_hwnd);
 
-    // 测试用：ASANINFO_OPEN=accounts 启动就把账号窗口开出来（截图核对界面用）
+    // 测试用：ASANINFO_OPEN=accounts 启动就直接停在账号页（截图核对界面用）
     {
         wchar_t buf[32] = { 0 };
         if (GetEnvironmentVariableW(L"ASANINFO_OPEN", buf, 32) > 0 &&
             _wcsicmp(buf, L"accounts") == 0)
         {
-            AccShowWindow();
+            AccViewSet(true);
         }
     }
 

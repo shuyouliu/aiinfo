@@ -424,6 +424,10 @@ void OnMouseMove(WPARAM wParam, LPARAM lParam)
     if (g_ui.hoverPage != pageTab)   { g_ui.hoverPage = pageTab; changed = true; }
     if (g_ui.hoverQuick != quickChip) { g_ui.hoverQuick = quickChip; changed = true; }
     if (g_ui.hoverQuickBtn != overQuickBtn) { g_ui.hoverQuickBtn = overQuickBtn; changed = true; }
+
+    // 账号页的行悬停、按钮悬停自己管，交给它去改
+    if (AccViewOn()) AccViewMove(p.x, p.y);
+
     if (changed) RepaintNow();
 }
 
@@ -465,6 +469,7 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
             UiSetToast(g_search.scopeAll ? L"范围：全部项目，左栏显示命中数" : L"范围：当前项目");
             break;
         case kBtnNewProject:  StoreAddProject(); break;
+        case kBtnAccTab:      AccViewSet(!AccViewOn()); break;
         case kBtnAddPage:     StoreAddPage(); break;
         case kBtnCopyAll:
         {
@@ -587,12 +592,21 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
         StoreAddPage();
         return;
     }
+    if (tab == -3)
+    {
+        AccViewSet(!AccViewOn());
+        return;
+    }
     if (tab >= 0 && tab < (int)g_lay.pageIds.size())
     {
         g_ui.focus = kFocusEditor;
+        AccViewSet(false);
         StoreSelectPage(g_lay.pageIds[(size_t)tab]);
         return;
     }
+
+    // 账号页：底部按钮、列表行、搜索框都在它自己的命中函数里
+    if (AccViewOn() && AccViewClick(p.x, p.y, false)) return;
 
     // 可拖的边界和分隔条：排在列表/正文之前，拖边时不会顺手选中一行文字
     int grab = UiGrabZoneAt(p.x, p.y);
@@ -615,7 +629,9 @@ void OnLButtonDown(WPARAM wParam, LPARAM lParam)
     if (UiProjectRowAt(p.x, p.y, &index) >= 0)
     {
         StoreSelect(g_store.projects[index].id);
-        g_ui.focus = kFocusEditor;
+        // 账号是跟着项目走的：换了项目就把本项目的账号重新捞一遍
+        if (AccViewOn()) AccViewRefresh();
+        else             g_ui.focus = kFocusEditor;
 
         g_ui.projDrag      = true;
         g_ui.projDragMoved = false;
@@ -751,6 +767,9 @@ void OnLButtonDblClk(WPARAM wParam, LPARAM lParam)
     // 双击别处前先把正在改的名字收下
     if (g_ui.focus == kFocusName || g_ui.focus == kFocusPageName) CommitNameEdits();
 
+    // 账号行双击 → 打开编辑
+    if (AccViewOn() && AccViewClick(p.x, p.y, true)) return;
+
     // 双击页签 → 就地改名
     int tab = UiPageTabAt(p.x, p.y);
     if (tab >= 0 && tab < (int)g_lay.pageIds.size())
@@ -809,6 +828,9 @@ void OnRButtonUp(WPARAM, LPARAM lParam)
     // 右键菜单也算「离开改名框」，先把名字收下
     if (g_ui.focus == kFocusName || g_ui.focus == kFocusPageName) CommitNameEdits();
 
+    // 账号页：行右键（编辑/改卖/执行/删除/导出/导入）
+    if (AccViewOn() && AccViewRClick(p.x, p.y)) return;
+
     if (!g_lay.mini)
     {
         // 页签右键：新建 / 重命名 / 删除 / 左右移
@@ -848,6 +870,9 @@ void OnMouseWheel(WPARAM wParam, LPARAM lParam)
 
     if (!g_lay.mini)
     {
+        // 账号页的滚轮只滚账号列表
+        if (AccViewOn() && AccViewWheel(p.x, p.y, delta)) return;
+
         if (InRect(g_lay.editor, p.x, p.y) || InRect(g_lay.textArea, p.x, p.y))
         {
             // 连续滚轮消息合并，只画最后一帧；滚到顶/底时不再空转重绘
@@ -912,6 +937,15 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
     if (wParam == VK_F10 && !ShotHotkeyActive())
     {
         ShotTake();
+        return 0;
+    }
+
+    // 账号页：搜索框 / 上下选行 / 回车编辑 / Delete 删掉 / 空格勾选
+    if (AccViewOn())
+    {
+        bool ctrlKey = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (AccViewKey(wParam, ctrlKey)) return 0;
+        // 账号页上没有正文可编辑，剩下的键吞掉，别让隐藏的文档偷偷改
         return 0;
     }
 
@@ -1121,6 +1155,13 @@ void OnChar(WPARAM wParam)
         RepaintNow();
         return;
     }
+    if (g_ui.focus == kFocusAccSearch)
+    {
+        if (ch == L'\n' || ch == L'\r') return;
+        AccViewChar(ch);
+        return;
+    }
+    if (AccViewOn()) return;    // 账号页不打字进正文
     if (g_ui.focus == kFocusEditor)
     {
         if (ch == L'\r') ch = L'\n';
@@ -1154,6 +1195,7 @@ void OnImeComposition(LPARAM lParam)
 
             if (g_ui.focus == kFocusEditor)      DocInsert(result);
             else if (g_ui.focus == kFocusSearch) { SimpleEditInsert(g_search.edit, result); UiSearchRun(); }
+            else if (g_ui.focus == kFocusAccSearch) AccViewText(result);
             else if (g_ui.focus == kFocusName)   SimpleEditInsert(g_nameEdit, result);
             else if (g_ui.focus == kFocusPageName) SimpleEditInsert(g_pageEdit, result);
             else if (g_ui.focus == kFocusQuickName) SimpleEditInsert(g_quickEdit, result);

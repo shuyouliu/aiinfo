@@ -54,15 +54,19 @@ int UiButtonAt(float x, float y)
     if (in(g_lay.btnExportOne)) return kBtnExportOne;
     if (in(g_lay.btnExportAll)) return kBtnExportAll;
     if (in(g_lay.btnAddPage))  return kBtnAddPage;
+    if (in(g_lay.accTab))      return kBtnAccTab;
     return kBtnNone;
 }
 
-// 命中页签返回索引，命中末尾「+」返回 -2，都不中 -1
+// 命中页签返回索引，命中末尾「+」返回 -2，命中左边常驻「账号」返回 -3，都不中 -1
 int UiPageTabAt(float x, float y)
 {
     if (g_lay.mini) return -1;
     if (y < g_lay.pageBar.top || y > g_lay.pageBar.bottom) return -1;
     if (x < g_lay.pageBar.left || x > g_lay.pageBar.right) return -1;
+
+    if (x >= g_lay.accTab.left && x <= g_lay.accTab.right &&
+        y >= g_lay.accTab.top  && y <= g_lay.accTab.bottom) return -3;
 
     if (x >= g_lay.btnAddPage.left && x <= g_lay.btnAddPage.right) return -2;
 

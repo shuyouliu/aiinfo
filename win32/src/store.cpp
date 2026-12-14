@@ -455,7 +455,7 @@ static void MigrateLegacyStore()
 
 void StoreLoad()
 {
-    g_store.version = 3;
+    g_store.version = 4;
     g_store.projects.clear();
     g_store.activeId.clear();
     g_store.activePageId.clear();
@@ -561,6 +561,55 @@ void StoreLoad()
                     }
 
                     g_store.projects.push_back(std::move(p));
+
+                    // 本项目账号（含卖状态历史）
+                    {
+                        Project& back = g_store.projects.back();
+                        const JsonValue* accs = item->Get(L"accounts");
+                        if (accs && accs->type == JsonValue::Arr)
+                        {
+                            for (size_t k = 0; k < accs->arr.size(); ++k)
+                            {
+                                const JsonValue* it = accs->At(k);
+                                if (!it || it->type != JsonValue::Obj) continue;
+                                Account a;
+                                const JsonValue* aid = it->Get(L"id");
+                                a.id = (aid && aid->type == JsonValue::Str && !aid->str.empty()) ? aid->str : NewId();
+                                const JsonValue* acc = it->Get(L"account");
+                                if (acc && acc->type == JsonValue::Str) a.account = acc->str;
+                                if (a.account.empty()) continue;
+                                const JsonValue* pwd = it->Get(L"password");
+                                if (pwd && pwd->type == JsonValue::Str) a.password = pwd->str;
+                                const JsonValue* nt = it->Get(L"note");
+                                if (nt && nt->type == JsonValue::Str) a.note = nt->str;
+                                const JsonValue* sl = it->Get(L"sell");
+                                if (sl) a.sell = (sl->type == JsonValue::Bool) ? sl->b
+                                                      : (sl->type == JsonValue::Num && sl->num != 0);
+                                const JsonValue* au = it->Get(L"updatedAt");
+                                a.updatedAt = (au && au->type == JsonValue::Num) ? (long long)au->num : back.updatedAt;
+
+                                const JsonValue* hs = it->Get(L"hist");
+                                if (hs && hs->type == JsonValue::Arr)
+                                {
+                                    for (size_t h = 0; h < hs->arr.size(); ++h)
+                                    {
+                                        const JsonValue* he = hs->At(h);
+                                        if (!he || he->type != JsonValue::Obj) continue;
+                                        AccHistEntry e;
+                                        const JsonValue* t = he->Get(L"t");
+                                        e.t = (t && t->type == JsonValue::Num) ? (long long)t->num : a.updatedAt;
+                                        const JsonValue* to = he->Get(L"to");
+                                        if (to) e.to = (to->type == JsonValue::Bool) ? to->b
+                                                           : (to->type == JsonValue::Num && to->num != 0);
+                                        const JsonValue* hn = he->Get(L"note");
+                                        if (hn && hn->type == JsonValue::Str) e.note = hn->str;
+                                        a.hist.push_back(std::move(e));
+                                    }
+                                }
+                                back.accounts.push_back(std::move(a));
+                            }
+                        }
+                    }
                 }
             }
             // 常用快捷方式库
@@ -638,7 +687,7 @@ static std::wstring SerializeStore()
 {
     std::wstring out;
     out += L"{\n";
-    out += L"  \"version\": 3,\n";
+    out += L"  \"version\": 4,\n";
     out += L"  \"activeProjectId\": \"" + JsonEscape(g_store.activeId) + L"\",\n";
     out += L"  \"activePageId\": \"" + JsonEscape(g_store.activePageId) + L"\",\n";
     out += L"  \"projects\": [\n";
@@ -673,6 +722,43 @@ static std::wstring SerializeStore()
                 out += L"        { \"name\": \"" + JsonEscape(sc.name) + L"\", \"target\": \""
                      + JsonEscape(sc.target) + L"\", \"kind\": " + FormatInt(sc.kind) + L" }";
                 if (k + 1 < p.shortcuts.size()) out += L',';
+                out += L"\n";
+            }
+            out += L"      ]";
+        }
+
+        // 本项目账号（含卖状态历史，只有真变过状态才有记录）
+        if (!p.accounts.empty())
+        {
+            out += L",\n      \"accounts\": [\n";
+            for (size_t k = 0; k < p.accounts.size(); ++k)
+            {
+                const Account& a = p.accounts[k];
+                out += L"        { \"id\": \"" + JsonEscape(a.id) + L"\", "
+                       L"\"account\": \"" + JsonEscape(a.account) + L"\", "
+                       L"\"password\": \"" + JsonEscape(a.password) + L"\", "
+                       L"\"note\": \"" + JsonEscape(a.note) + L"\", "
+                       L"\"sell\": " + (a.sell ? L"true" : L"false") + L", "
+                       L"\"updatedAt\": " + FormatInt(a.updatedAt);
+                if (a.hist.empty())
+                {
+                    out += L" }";
+                }
+                else
+                {
+                    out += L",\n          \"hist\": [\n";
+                    for (size_t h = 0; h < a.hist.size(); ++h)
+                    {
+                        const AccHistEntry& e = a.hist[h];
+                        out += L"            { \"t\": " + FormatInt(e.t) +
+                               L", \"to\": " + (e.to ? L"true" : L"false") +
+                               L", \"note\": \"" + JsonEscape(e.note) + L"\" }";
+                        if (h + 1 < a.hist.size()) out += L',';
+                        out += L"\n";
+                    }
+                    out += L"          ] }";
+                }
+                if (k + 1 < p.accounts.size()) out += L',';
                 out += L"\n";
             }
             out += L"      ]\n";
@@ -956,6 +1042,10 @@ void StoreDuplicateProject(const std::wstring& id)
         p.pages.push_back(std::move(copy));
     }
     if (p.pages.empty()) AddDefaultPage(p, L"");
+
+    // 快捷方式和账号一起带过去，副本才是个能用的副本
+    p.shortcuts = src->shortcuts;
+    p.accounts  = src->accounts;
 
     g_store.projects.push_back(std::move(p));
     ActivatePage(g_store.projects.back().id, g_store.projects.back().pages.front().id);

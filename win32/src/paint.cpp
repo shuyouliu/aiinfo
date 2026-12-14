@@ -156,6 +156,10 @@ static void LayoutPageTabs(Layout& L)
     L.btnQuick = D2D1::RectF(L.btnAddPage.left - 4 - 44, L.btnAddPage.top,
                              L.btnAddPage.left - 4, L.btnAddPage.bottom);
 
+    // 最左边常驻的「账号」页签：点它切到本项目账号，再点页签回文本
+    L.accTab = D2D1::RectF(L.pageBar.left + 6, L.pageBar.top + 1,
+                           L.pageBar.left + 6 + 60, L.pageBar.bottom - 1);
+
     Project* p = ActiveProject();
     if (!p) return;
 
@@ -167,7 +171,7 @@ static void LayoutPageTabs(Layout& L)
         float w = TextWidthApprox(p->shortcuts[(size_t)i].name) + 18.0f;
         if (w > 120.0f) w = 120.0f;
         if (w < 48.0f)  w = 48.0f;
-        if (qx - w < L.pageBar.left + 10 + tabRoom) break;
+        if (qx - w < L.accTab.right + tabRoom) break;
         L.quickChips.push_back(D2D1::RectF(qx - w, L.btnQuick.top, qx, L.btnQuick.bottom));
         L.quickIdx.push_back(i);
         qx -= w + 4;
@@ -175,7 +179,7 @@ static void LayoutPageTabs(Layout& L)
 
     if (p->pages.empty()) return;
 
-    const float left  = L.pageBar.left + 10;
+    const float left  = L.accTab.right + 3;
     const float avail = (qx - 6) - left;
     const float gap   = 3.0f;
 
@@ -310,6 +314,8 @@ void LayoutCompute()
 
     if (L.mini) LayoutMini(L);
     else        LayoutExpand(L);
+
+    if (!L.mini) AccViewLayout();
 }
 
 // 客户区坐标（物理像素）→ 卡片坐标（DIP）
@@ -844,7 +850,9 @@ static void PaintContentHead(ID2D1RenderTarget* rt)
                     DWRITE_TEXT_ALIGNMENT_LEADING, true);
     }
 
-    std::wstring lines = FormatInt((long long)g_doc.lines.size()) + L" 行";
+    std::wstring lines = AccViewOn()
+        ? (FormatInt((long long)AccViewCount()) + L" 个账号")
+        : (FormatInt((long long)g_doc.lines.size()) + L" 行");
     g_br.faint->SetColor(ColFgFaint());
     DrawTextBox(rt, Shift(g_lay.lineCount, ox, oy), lines, g_fmt.ui10, g_br.faint,
                 DWRITE_TEXT_ALIGNMENT_TRAILING, false);
@@ -855,6 +863,36 @@ static void PaintPageBar(ID2D1RenderTarget* rt)
     const float ox = g_lay.pad, oy = g_lay.pad;
     Project* p = ActiveProject();
     if (!p) return;
+
+    // 常驻「账号」页签（宽度固定，不跟页签一起滚）
+    {
+        D2D1_RECT_F r = Shift(g_lay.accTab, ox, oy);
+        bool on = AccViewOn();
+        if (on)
+        {
+            g_br.active->SetColor(ColActive());
+            FillRoundRect(rt, r, 6.0f, g_br.active);
+            g_br.accent->SetColor(ColAccent());
+            D2D1_RECT_F bar = D2D1::RectF(r.left + 8, r.bottom - 2.0f, r.right - 8, r.bottom);
+            rt->FillRectangle(&bar, g_br.accent);
+        }
+        else if (g_ui.hoverBtn == kBtnAccTab)
+        {
+            g_br.field->SetColor(ColField());
+            FillRoundRect(rt, r, 6.0f, g_br.field);
+        }
+
+        wchar_t label[32];
+        int n = AccViewCount();
+        if (n > 0) _snwprintf(label, 32, L"账号 %d", n);
+        else       lstrcpynW(label, L"账号", 32);
+        label[31] = L'\0';
+
+        ID2D1SolidColorBrush* brush = on ? g_br.accent : g_br.dim;
+        brush->SetColor(on ? ColAccent() : (g_ui.hoverBtn == kBtnAccTab ? ColFg() : ColFgDim()));
+        DrawTextBox(rt, r, FitLabel(label, (r.right - r.left) - 8.0f), g_fmt.ui12, brush,
+                    DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    }
 
     if (!g_lay.pageTabs.empty())
     {
@@ -995,13 +1033,21 @@ static void PaintStatusBar(ID2D1RenderTarget* rt)
     const float ox = g_lay.pad, oy = g_lay.pad;
 
     std::wstring status = g_ui.status;
-    if (status.empty())
+    if (AccViewOn())
+    {
+        // 账号页的计数比「已保存」这类瞬时提示有用，直接盖过去
+        status = AccViewStatusText();
+    }
+    else if (status.empty())
     {
         status = FormatInt((long long)g_doc.lines.size()) + L" 行 · 已保存";
     }
     g_br.faint->SetColor(ColFgFaint());
     DrawTextBox(rt, Shift(g_lay.statusText, ox, oy), status, g_fmt.ui10, g_br.faint,
                 DWRITE_TEXT_ALIGNMENT_LEADING, true);
+
+    // 账号页跟正文不是一个东西，右下角那三个「复制/导出」链接要跟着换
+    if (AccViewOn()) return;
 
     auto drawLink = [&](const D2D1_RECT_F& box, int id, const wchar_t* label) {
         if (g_ui.hoverBtn == id)
@@ -1085,7 +1131,8 @@ void PaintForeground(ID2D1RenderTarget* rt)
         PaintSidebar(rt);
         PaintContentHead(rt);
         PaintPageBar(rt);
-        PaintEditor(rt);
+        if (AccViewOn()) AccViewPaint(rt);
+        else             PaintEditor(rt);
         PaintStatusBar(rt);
     }
 
