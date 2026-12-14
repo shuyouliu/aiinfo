@@ -95,6 +95,7 @@ struct Config {
     int  cardW        = (int)kCardW;     // 展开态卡片宽（拖边改）
     int  cardH        = (int)kCardH;
     int  sideW        = (int)kSideW;     // 左栏宽（拖分隔条改）
+    std::wstring jzExe;                 // 快捷登录用的登录器（机战账号队列.exe）路径
     std::wstring dataDir;               // 运行期解析出的数据目录，不写进 ini
 };
 
@@ -358,6 +359,34 @@ std::wstring ProjectToText(const Project& p);
 std::wstring AllToText();
 std::wstring SafeFileName(const std::wstring& s);
 bool         ExportTextDialog(const std::wstring& suggest, const std::wstring& body);
+
+// ------------------------------------------------------------------ 账号管理（accounts.cpp）
+// 一个账号 = 账号 + 密码 + 备注 + 卖状态（Y/N）。
+// 卖状态每变一次就追加一条历史（带说明），历史只追加不覆盖。
+struct AccHistEntry {
+    long long    t    = 0;          // 变更时间（毫秒）
+    bool         to   = false;      // 变更后的卖状态：true=已卖(Y) false=未卖(N)
+    std::wstring note;              // 这次变更的说明，可以为空
+};
+
+struct Account {
+    std::wstring id;
+    std::wstring account;
+    std::wstring password;
+    std::wstring note;
+    bool         sell = false;      // 卖状态：true=已卖(Y) false=未卖(N)
+    long long    updatedAt = 0;
+    std::vector<AccHistEntry> hist;
+};
+
+void                  AccLoad();                 // 读 data\accounts.json
+void                  AccSaveNow();              // 立即写盘（.tmp + 原子替换）
+std::vector<Account>& AccList();
+std::wstring          AccFilePath();
+void                  AccShowWindow();           // 打开账号管理窗口
+void                  AccWindowClose();
+bool                  g_accWndAlive();
+void                  AccSelfTest();             // 逻辑自检（不开窗口），报告写 data\acc-selftest.txt
 
 // ------------------------------------------------------------------ 修改历史（history.cpp）
 struct HistEntry {

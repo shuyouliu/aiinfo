@@ -23,8 +23,10 @@ enum : UINT {
     IDM_HISTORY_CLEAR = 2071,
     IDM_DATADIR       = 2072,
     IDM_DATADIR_OPEN  = 2073,
-    IDM_SHOT          = 2080,      // 立刻截屏
+IDM_SHOT          = 2080,      // 立刻截屏
     IDM_SHOT_KEY      = 2081,      // 全局 F10 开关
+    IDM_ACCOUNTS      = 2100,      // 账号管理…
+    IDM_ACC_LOGIN_EXE = 2101,
     IDM_EXIT       = 2090,
 
     IDM_ED_COPY_SEL  = 3001,
@@ -140,6 +142,19 @@ static void IniSet(const wchar_t* key, int value)
     WritePrivateProfileStringW(L"settings", key, buf, g_ini);
 }
 
+// 字符串配置（路径这类），空值就把键删掉，ini 不会越长越乱
+static std::wstring IniStr(const wchar_t* key, const wchar_t* def)
+{
+    wchar_t buf[MAX_PATH * 2] = { 0 };
+    GetPrivateProfileStringW(L"settings", key, def ? def : L"", buf, MAX_PATH * 2, g_ini);
+    return buf;
+}
+
+static void IniSetStr(const wchar_t* key, const std::wstring& value)
+{
+    WritePrivateProfileStringW(L"settings", key, value.empty() ? nullptr : value.c_str(), g_ini);
+}
+
 // 首次运行时尝试搬一份 Electron 版的 config.json，避免位置/主题突变
 static void ImportLegacyConfig()
 {
@@ -228,6 +243,7 @@ void LoadConfigNow()
     g_cfg.cardW        = IniInt(L"CardW", (int)kCardW);
     g_cfg.cardH        = IniInt(L"CardH", (int)kCardH);
     g_cfg.sideW        = IniInt(L"SideW", (int)kSideW);
+    g_cfg.jzExe        = IniStr(L"JzExe", L"");
 
     if (fresh)
     {
@@ -265,6 +281,7 @@ void SaveConfigNow()
     IniSet(L"CardW", g_cfg.cardW);
     IniSet(L"CardH", g_cfg.cardH);
     IniSet(L"SideW", g_cfg.sideW);
+    IniSetStr(L"JzExe", g_cfg.jzExe);
 }
 
 // ------------------------------------------------------------------ 自启
@@ -543,6 +560,9 @@ void ShowWindowMenu()
     AppendMenuW(menu, MF_STRING, IDM_HISTORY_CLEAR, L"清空本页历史");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+    AppendMenuW(menu, MF_STRING, IDM_ACCOUNTS, L"账号管理…");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
     HMENU data = CreatePopupMenu();
     {
         wchar_t pathLabel[MAX_PATH + 16];
@@ -637,6 +657,9 @@ void ShowWindowMenu()
         break;
     case IDM_HISTORY_CLEAR:
         HistoryClearForActive();
+        break;
+    case IDM_ACCOUNTS:
+        AccShowWindow();
         break;
     case IDM_DATADIR:
         if (PickStoreDir())

@@ -576,7 +576,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_DESTROY:
         KillTimer(hwnd, 1);
         KillTimer(hwnd, 2);
-        ShotHotkeyUnregister(hwnd);
+ShotHotkeyUnregister(hwnd);
+        AccWindowClose();
         HistoryWindowClose();
         StoreSyncActiveText();
         HistoryFlush();
@@ -646,6 +647,16 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
 
     // 数据：项目 + 当前页文本
     StoreLoad();
+
+    // 账号库（data\accounts.json）
+    AccLoad();
+
+    // 自检模式：只跑数据层，不开窗口，结果写 data\acc-selftest.txt
+    {
+        wchar_t buf[16] = { 0 };
+        if (GetEnvironmentVariableW(L"ASANINFO_ACCSELFTEST", buf, 16) > 0)
+            AccSelfTest();
+    }
     {
         DocPage* g = ActivePage();
         DocSetText(g ? g->text : L"");
@@ -721,8 +732,18 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     AddTrayIcon();
     SetTimer(g_hwnd, 1, 200, nullptr);
 
-    // 全局 F10 截屏（可在菜单里关掉）
+// 全局 F10 截屏（可在菜单里关掉）
     if (g_cfg.shotKey) ShotHotkeyRegister(g_hwnd);
+
+    // 测试用：ASANINFO_OPEN=accounts 启动就把账号窗口开出来（截图核对界面用）
+    {
+        wchar_t buf[32] = { 0 };
+        if (GetEnvironmentVariableW(L"ASANINFO_OPEN", buf, 32) > 0 &&
+            _wcsicmp(buf, L"accounts") == 0)
+        {
+            AccShowWindow();
+        }
+    }
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0)

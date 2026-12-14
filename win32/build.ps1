@@ -84,6 +84,7 @@ $flags = @(
     '-ld2d1',
     '-ldwrite',
     '-lwindowscodecs',
+    '-lcomctl32',
     '-limm32',
     '-lcomdlg32',
     '-lshell32',
