@@ -96,6 +96,8 @@ void AccInit()
         if (sell) a.sell = (sell->type == JsonValue::Bool) ? sell->b : (sell->type == JsonValue::Num && sell->num != 0);
         const JsonValue* upd = it->Get(L"updatedAt");
         a.updatedAt = (upd && upd->type == JsonValue::Num) ? (long long)upd->num : NowMs();
+        const JsonValue* born = it->Get(L"createdAt");
+        a.createdAt = (born && born->type == JsonValue::Num) ? (long long)born->num : a.updatedAt;
 
         const JsonValue* hist = it->Get(L"hist");
         if (hist && hist->type == JsonValue::Arr)
@@ -189,6 +191,74 @@ static std::wstring AccTsv(const std::vector<Account>& list, const std::vector<i
         const Account& a = list[(size_t)idx];
         out += a.account + L"\t" + a.password + L"\t" + (a.sell ? L"Y" : L"N") +
                L"\t" + a.note + L"\r\n";
+    }
+    return out;
+}
+
+// 导出/导入统一这一种表：账号 密码 备注 状态 创建时间（制表符分隔，状态写中文）
+// 和「账号导出-YYYYMMDD-HHMMSS.txt」完全一致，导回去能 1:1 合上
+static std::wstring AccStampCompact(long long ms)
+{
+    FILETIME ft;
+    ULARGE_INTEGER u;
+    u.QuadPart = (ULONGLONG)(ms + 11644473600000ll) * 10000ull;
+    ft.dwLowDateTime  = u.LowPart;
+    ft.dwHighDateTime = u.HighPart;
+
+    SYSTEMTIME st;
+    FileTimeToLocalFileTime(&ft, &ft);
+    FileTimeToSystemTime(&ft, &st);
+
+    wchar_t buf[32];
+    _snwprintf(buf, 32, L"%04d%02d%02d-%02d%02d%02d",
+               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    buf[31] = L'\0';
+    return buf;
+}
+
+// 反着来：把「20261214-105222」这类时间列还原成毫秒，认不出就返回 0
+static long long AccParseStamp(const std::wstring& s)
+{
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
+    if (swscanf(s.c_str(), L"%4d%2d%2d-%2d%2d%2d", &y, &mo, &d, &h, &mi, &se) == 6 ||
+        swscanf(s.c_str(), L"%4d-%2d-%2d %2d:%2d:%2d", &y, &mo, &d, &h, &mi, &se) == 6 ||
+        swscanf(s.c_str(), L"%4d-%2d-%2d %2d:%2d", &y, &mo, &d, &h, &mi) == 5)
+    {
+        if (se == 0) se = 0;
+        if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
+
+        SYSTEMTIME st;
+        ZeroMemory(&st, sizeof(st));
+        st.wYear   = (WORD)y;
+        st.wMonth  = (WORD)mo;
+        st.wDay    = (WORD)d;
+        st.wHour   = (WORD)h;
+        st.wMinute = (WORD)mi;
+        st.wSecond = (WORD)se;
+
+        FILETIME ft;
+        if (!SystemTimeToFileTime(&st, &ft)) return 0;
+        FILETIME utcFt;                                  // 表里是本地时间，换回 UTC 再算毫秒
+        if (!LocalFileTimeToFileTime(&ft, &utcFt)) return 0;
+
+        ULARGE_INTEGER u;
+        u.LowPart  = utcFt.dwLowDateTime;
+        u.HighPart = utcFt.dwHighDateTime;
+        return (long long)(u.QuadPart / 10000ull) - 11644473600000ll;
+    }
+    return 0;
+}
+
+static std::wstring AccTableText(const std::vector<Account>& list, const std::vector<int>& rows)
+{
+    std::wstring out = L"账号\t密码\t备注\t状态\t创建时间\r\n";
+    for (int idx : rows)
+    {
+        if (idx < 0 || idx >= (int)list.size()) continue;
+        const Account& a = list[(size_t)idx];
+        long long born = a.createdAt > 0 ? a.createdAt : a.updatedAt;
+        out += a.account + L"\t" + a.password + L"\t" + a.note + L"\t" +
+               (a.sell ? L"已卖" : L"未卖") + L"\t" + AccStampCompact(born) + L"\r\n";
     }
     return out;
 }
@@ -524,7 +594,8 @@ static void EdCommit(HWND wnd)
         a.password  = pwd;
         a.note      = note;
         a.sell      = sell;
-        a.updatedAt = NowMs();
+        a.createdAt = NowMs();
+        a.updatedAt = a.createdAt;
         if (sell)
         {
             AccHistEntry e;
@@ -1545,11 +1616,7 @@ static void AccExport()
         return;
     }
 
-    wchar_t stamp[32];
-    GetStamp(stamp, 32);
-    std::wstring name = L"账号-";
-    for (const wchar_t* p = stamp; *p; ++p) name += (*p == L' ' || *p == L':') ? L'-' : *p;
-    name += L".csv";
+    std::wstring name = L"账号导出-" + AccStampCompact(NowMs()) + L".txt";
 
     wchar_t file[MAX_PATH];
     lstrcpynW(file, name.c_str(), MAX_PATH);
@@ -1558,15 +1625,15 @@ static void AccExport()
     ZeroMemory(&ofn, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner   = g_hwnd;
-    ofn.lpstrFilter = L"CSV (*.csv)\0*.csv\0所有文件 (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"账号表 (*.txt)\0*.txt\0CSV (*.csv)\0*.csv\0所有文件 (*.*)\0*.*\0";
     ofn.lpstrFile   = file;
     ofn.nMaxFile    = MAX_PATH;
-    ofn.lpstrTitle  = L"导出账号";
-    ofn.lpstrDefExt = L"csv";
+    ofn.lpstrTitle  = L"导出账号（账号 密码 备注 状态 创建时间）";
+    ofn.lpstrDefExt = L"txt";
     ofn.Flags       = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetSaveFileNameW(&ofn)) return;
 
-    if (FileWriteText(file, AccCsv(list, rows), true))
+    if (FileWriteText(file, AccTableText(list, rows), true))
     {
         wchar_t msg[128];
         _snwprintf(msg, 128, L"已导出 %d 行", (int)rows.size());
@@ -1585,7 +1652,352 @@ static void AccCopy()
     UiSetToast(rows.size() == 1 ? L"账号密码已复制" : L"已复制，直接贴 Excel");
 }
 
-// 导入：首行认表头（账号/帐号/account），按账号名去重
+// ---------------------------------------------------------------- 导入（合并）
+// 读文本：先看 BOM，再严格试 UTF-8，不行按本地代码页（GBK）解 —— Excel 存出来的 csv 常是 GBK
+static bool ReadTextAuto(const std::wstring& path, std::wstring* out)
+{
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(h, &size) || size.QuadPart > 32 * 1024 * 1024) { CloseHandle(h); return false; }
+
+    std::string buf((size_t)size.QuadPart, '\0');
+    DWORD read = 0;
+    BOOL ok = buf.empty() ? TRUE : ReadFile(h, &buf[0], (DWORD)buf.size(), &read, nullptr);
+    CloseHandle(h);
+    if (!ok) return false;
+    if (read < buf.size()) buf.resize(read);
+    out->clear();
+    if (buf.empty()) return true;
+
+    const unsigned char* p = (const unsigned char*)buf.data();
+    size_t n = buf.size();
+
+    if (n >= 2 && p[0] == 0xFF && p[1] == 0xFE)              // UTF-16 LE
+    {
+        out->assign((const wchar_t*)(p + 2), (n - 2) / 2);
+        return true;
+    }
+    if (n >= 2 && p[0] == 0xFE && p[1] == 0xFF)              // UTF-16 BE
+    {
+        size_t count = (n - 2) / 2;
+        out->resize(count);
+        for (size_t i = 0; i < count; ++i)
+            (*out)[i] = (wchar_t)((p[2 + i * 2] << 8) | p[3 + i * 2]);
+        return true;
+    }
+
+    size_t start = 0;
+    if (n >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) start = 3;
+
+    const char* src = buf.data() + start;
+    int srcLen = (int)(n - start);
+
+    int wideLen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, src, srcLen, nullptr, 0);
+    UINT cp = CP_UTF8;
+    if (wideLen <= 0)
+    {
+        cp = CP_ACP;
+        wideLen = MultiByteToWideChar(cp, 0, src, srcLen, nullptr, 0);
+    }
+    if (wideLen <= 0) return true;
+
+    out->assign((size_t)wideLen, L'\0');
+    MultiByteToWideChar(cp, 0, src, srcLen, &(*out)[0], wideLen);
+    return true;
+}
+
+// 逗号 / 制表符 / 分号都认：数第一行哪种多
+static wchar_t GuessDelim(const std::wstring& text)
+{
+    size_t tabs = 0, commas = 0, semis = 0;
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        wchar_t c = text[i];
+        if (c == L'\n') break;
+        if (c == L'\t') ++tabs;
+        else if (c == L',') ++commas;
+        else if (c == L';') ++semis;
+    }
+    if (tabs > 0 && tabs >= commas && tabs >= semis) return L'\t';
+    if (commas >= semis) return L',';
+    return L';';
+}
+
+// 按分隔符切表，引号字段照旧认 "" 转义
+static std::vector<std::vector<std::wstring>> ParseTable(const std::wstring& text, wchar_t delim)
+{
+    std::vector<std::vector<std::wstring>> rows;
+    std::vector<std::wstring> row;
+    std::wstring field;
+    bool quoted = false;
+
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        wchar_t c = text[i];
+        if (quoted)
+        {
+            if (c == L'"')
+            {
+                if (i + 1 < text.size() && text[i + 1] == L'"') { field += L'"'; ++i; }
+                else quoted = false;
+            }
+            else field += c;
+            continue;
+        }
+        if (c == L'"') { quoted = true; continue; }
+        if (c == delim) { row.push_back(field); field.clear(); continue; }
+        if (c == L'\r') continue;
+        if (c == L'\n')
+        {
+            row.push_back(field);
+            field.clear();
+            bool blank = true;
+            for (size_t k = 0; k < row.size(); ++k)
+                if (!TrimStr(row[k]).empty()) { blank = false; break; }
+            if (!blank) rows.push_back(row);
+            row.clear();
+            continue;
+        }
+        field += c;
+    }
+    row.push_back(field);
+    {
+        bool blank = true;
+        for (size_t k = 0; k < row.size(); ++k)
+            if (!TrimStr(row[k]).empty()) { blank = false; break; }
+        if (!blank) rows.push_back(row);
+    }
+    return rows;
+}
+
+static bool TextHas(const std::wstring& hay, const wchar_t* needle)
+{
+    return hay.find(needle) != std::wstring::npos;
+}
+
+// Y/N、已卖/未卖、是/否、1/0、sold/unsold 都认
+static bool SellFromWord(const std::wstring& raw, bool* out)
+{
+    std::wstring s = TrimStr(raw);
+    if (s.empty()) return false;
+    for (size_t i = 0; i < s.size(); ++i) s[i] = (wchar_t)towlower((wint_t)s[i]);
+
+    if (s == L"y" || s == L"yes" || s == L"true" || s == L"1" || s == L"已卖" || s == L"已售" ||
+        s == L"卖" || s == L"是" || s == L"sold")
+    {
+        *out = true;
+        return true;
+    }
+    if (s == L"n" || s == L"no" || s == L"false" || s == L"0" || s == L"未卖" || s == L"未售" ||
+        s == L"没卖" || s == L"否" || s == L"待卖" || s == L"unsold")
+    {
+        *out = false;
+        return true;
+    }
+    return false;
+}
+
+struct AccCols
+{
+    int  account  = 0;
+    int  password = -1;
+    int  note     = -1;
+    int  sell     = -1;
+    int  created  = -1;
+};
+
+// 表头 → 列号（模糊匹配，认中文和英文）
+static AccCols MapHeader(const std::vector<std::wstring>& head)
+{
+    AccCols c;
+    c.account = -1;
+    for (size_t i = 0; i < head.size(); ++i)
+    {
+        std::wstring h = TrimStr(head[i]);
+        for (size_t k = 0; k < h.size(); ++k) h[k] = (wchar_t)towlower((wint_t)h[k]);
+        if (h.empty()) continue;
+
+        if (c.account < 0 && (TextHas(h, L"账号") || TextHas(h, L"帐号") || TextHas(h, L"account") ||
+                              TextHas(h, L"用户名") || TextHas(h, L"登录名") || TextHas(h, L"user")))
+            c.account = (int)i;
+        else if (c.password < 0 && (TextHas(h, L"密码") || TextHas(h, L"password") ||
+                                    TextHas(h, L"pwd") || TextHas(h, L"pass")))
+            c.password = (int)i;
+        else if (c.note < 0 && (TextHas(h, L"备注") || TextHas(h, L"说明") || TextHas(h, L"note") ||
+                                TextHas(h, L"remark") || TextHas(h, L"注释")))
+            c.note = (int)i;
+        else if (c.sell < 0 && (TextHas(h, L"状态") || TextHas(h, L"卖出") || TextHas(h, L"已卖") ||
+                                TextHas(h, L"sell") || TextHas(h, L"sold") || TextHas(h, L"status")))
+            c.sell = (int)i;
+        else if (c.created < 0 && (TextHas(h, L"创建") || TextHas(h, L"时间") ||
+                                   TextHas(h, L"created") || TextHas(h, L"date")))
+            c.created = (int)i;
+    }
+    if (c.account < 0) c.account = 0;
+    return c;
+}
+
+// 没表头时猜列：先找「非空值全是状态词」的那列，再按位置猜备注
+static AccCols GuessNoHeader(const std::vector<std::vector<std::wstring>>& rows)
+{
+    AccCols c;
+    c.account = 0;
+    c.password = rows[0].size() > 1 ? 1 : -1;
+
+    int statusCol = -1;
+    for (size_t col = 1; col < rows[0].size(); ++col)
+    {
+        bool any = false, all = true;
+        for (size_t r = 0; r < rows.size(); ++r)
+        {
+            if (col >= rows[r].size()) continue;
+            std::wstring v = TrimStr(rows[r][col]);
+            if (v.empty()) continue;
+            bool b = false;
+            if (!SellFromWord(v, &b)) { all = false; break; }
+            any = true;
+        }
+        if (any && all) { statusCol = (int)col; break; }
+    }
+
+    c.sell = statusCol;
+    if (statusCol == 2)
+        c.note = rows[0].size() > 3 ? 3 : -1;              // 账号,密码,卖状态,备注
+    else if (statusCol > 2)
+        c.note = 2;                                        // 账号,密码,备注,状态,…
+    else if (statusCol < 0)
+        c.note = rows[0].size() > 2 ? 2 : -1;
+    return c;
+}
+
+struct AccImportStat
+{
+    int added     = 0;
+    int merged    = 0;   // 已存在，补了空的字段
+    int unchanged = 0;   // 已存在，没什么可补
+    int aligned   = 0;   // 卖状态按文件对齐（只对从来没记过历史的号）
+    int stateDiff = 0;   // 状态不一致但没动（已有历史，以本机台账为准）
+};
+
+// 合并导入：同账号不新增、不清空、只补空字段；卖状态只对齐「还没历史」的号
+static AccImportStat AccImportApply(std::vector<Account>* list, const std::wstring& text)
+{
+    AccImportStat stat;
+    if (!list) return stat;
+
+    std::vector<std::vector<std::wstring>> rows = ParseTable(text, GuessDelim(text));
+    if (rows.empty()) return stat;
+
+    // 表头判定：至少两个单元格像列名，免把「a1,p1,Y,备注1」这种数据行当表头
+    bool hasHeader = false;
+    {
+        int hits = 0;
+        for (size_t i = 0; i < rows[0].size(); ++i)
+        {
+            std::wstring h = TrimStr(rows[0][i]);
+            for (size_t k = 0; k < h.size(); ++k) h[k] = (wchar_t)towlower((wint_t)h[k]);
+            if (h.empty()) continue;
+            if (TextHas(h, L"账号") || TextHas(h, L"帐号") || TextHas(h, L"account") ||
+                TextHas(h, L"密码") || TextHas(h, L"password") || TextHas(h, L"pwd") ||
+                TextHas(h, L"备注") || TextHas(h, L"note") || TextHas(h, L"状态") ||
+                TextHas(h, L"创建") || TextHas(h, L"卖"))
+                ++hits;
+        }
+        hasHeader = hits >= 2;
+    }
+
+    AccCols cols = hasHeader ? MapHeader(rows[0]) : GuessNoHeader(rows);
+    size_t start = hasHeader ? 1 : 0;
+    if (start >= rows.size()) return stat;
+
+    for (size_t i = start; i < rows.size(); ++i)
+    {
+        const std::vector<std::wstring>& r = rows[i];
+        if ((int)r.size() <= cols.account) continue;
+
+        std::wstring acc = TrimStr(r[(size_t)cols.account]);
+        if (acc.empty()) continue;
+
+        std::wstring pwd = (cols.password >= 0 && (int)r.size() > cols.password)
+                           ? TrimStr(r[(size_t)cols.password]) : L"";
+        std::wstring note = (cols.note >= 0 && (int)r.size() > cols.note)
+                            ? TrimStr(r[(size_t)cols.note]) : L"";
+        std::wstring when = (cols.created >= 0 && (int)r.size() > cols.created)
+                            ? TrimStr(r[(size_t)cols.created]) : L"";
+
+        bool hasSell = false, sellVal = false;
+        if (cols.sell >= 0 && (int)r.size() > cols.sell)
+            hasSell = SellFromWord(r[(size_t)cols.sell], &sellVal);
+
+        Account* hit = nullptr;
+        for (size_t k = 0; k < list->size(); ++k)
+            if (_wcsicmp((*list)[k].account.c_str(), acc.c_str()) == 0) { hit = &(*list)[k]; break; }
+
+        if (!hit)
+        {
+            Account a;
+            a.id        = NewAccId();
+            a.account   = acc;
+            a.password  = pwd;
+            a.note      = note;
+            long long born = AccParseStamp(when);
+            a.createdAt   = born > 0 ? born : NowMs();
+            a.updatedAt   = NowMs();
+            if (hasSell && sellVal)
+            {
+                a.sell = true;
+                AccHistEntry e;
+                e.t    = a.createdAt;
+                e.to   = true;
+                e.note = when.empty() ? L"导入时已是已卖" : (L"导入，原记录 " + when);
+                a.hist.push_back(std::move(e));
+            }
+            list->push_back(std::move(a));
+            ++stat.added;
+            continue;
+        }
+
+        bool touched = false;
+        if (hit->password.empty() && !pwd.empty()) { hit->password = pwd; touched = true; }
+        if (hit->note.empty() && !note.empty())    { hit->note = note; touched = true; }
+
+        if (hasSell && hit->sell != sellVal)
+        {
+            if (hit->hist.empty())
+            {
+                AccAppendHist(*hit, sellVal,
+                              when.empty() ? std::wstring(L"导入对齐")
+                                           : (L"导入对齐，原记录 " + when));
+                ++stat.aligned;
+                touched = true;
+            }
+            else ++stat.stateDiff;
+        }
+
+        if (touched) { hit->updatedAt = NowMs(); ++stat.merged; }
+        else ++stat.unchanged;
+    }
+
+    return stat;
+}
+
+// 导入按钮：格式（分隔符/表头/编码）自动认，同账号合并
+static void AccImportResult(const AccImportStat& stat)
+{
+    std::wstring msg = L"导入完成（合并，不覆盖）\r\n\r\n";
+    msg += L"新增 " + FormatInt(stat.added) + L" 个\r\n";
+    msg += L"合并已有 " + FormatInt(stat.merged) + L" 个（只补空的密码 / 备注）\r\n";
+    if (stat.aligned > 0)
+        msg += L"按文件对齐卖状态 " + FormatInt(stat.aligned) + L" 个（这些号之前没记录过历史）\r\n";
+    if (stat.stateDiff > 0)
+        msg += L"状态和文件不一致但没改 " + FormatInt(stat.stateDiff) + L" 个（已有历史，以本机台账为准）\r\n";
+    msg += L"没变化 " + FormatInt(stat.unchanged) + L" 个";
+    MessageBoxW(g_hwnd, msg.c_str(), kAppName, MB_ICONINFORMATION);
+}
+
 static void AccImport()
 {
     wchar_t file[MAX_PATH] = { 0 };
@@ -1593,63 +2005,31 @@ static void AccImport()
     ZeroMemory(&ofn, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner   = g_hwnd;
-    ofn.lpstrFilter = L"CSV (*.csv)\0*.csv\0文本 (*.txt)\0*.txt\0所有文件 (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"账号表 (*.csv;*.tsv;*.txt)\0*.csv;*.tsv;*.txt\0CSV (*.csv)\0*.csv\0"
+                      L"文本 (*.txt;*.tsv)\0*.txt;*.tsv\0所有文件 (*.*)\0*.*\0";
     ofn.lpstrFile   = file;
     ofn.nMaxFile    = MAX_PATH;
-    ofn.lpstrTitle  = L"导入账号 CSV";
+    ofn.lpstrTitle  = L"导入账号（合并，不覆盖已有）";
     ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return;
 
     std::wstring raw;
-    if (!FileReadText(file, &raw)) { MessageBoxW(g_hwnd, L"读不出这个文件。", kAppName, MB_ICONINFORMATION); return; }
-
-    std::vector<std::vector<std::wstring>> rows = ParseCsv(raw);
-    if (rows.empty()) { MessageBoxW(g_hwnd, L"文件是空的。", kAppName, MB_ICONINFORMATION); return; }
-
-    size_t start = 0;
-    if (!rows[0].empty())
+    if (!ReadTextAuto(file, &raw))
     {
-        std::wstring head = TrimStr(rows[0][0]);
-        if (head == L"账号" || head == L"帐号" || _wcsicmp(head.c_str(), L"account") == 0) start = 1;
+        MessageBoxW(g_hwnd, L"读不出这个文件（可能被占用）。", kAppName, MB_ICONINFORMATION);
+        return;
+    }
+    if (TrimStr(raw).empty())
+    {
+        MessageBoxW(g_hwnd, L"文件是空的。", kAppName, MB_ICONINFORMATION);
+        return;
     }
 
-    std::vector<Account>& list = AccList();
-    int added = 0, skipped = 0;
-    for (size_t i = start; i < rows.size(); ++i)
-    {
-        const std::vector<std::wstring>& row = rows[i];
-        if (row.empty()) continue;
-        std::wstring acc = TrimStr(row[0]);
-        if (acc.empty()) continue;
-
-        bool dup = false;
-        for (const Account& a : list)
-            if (_wcsicmp(a.account.c_str(), acc.c_str()) == 0) { dup = true; break; }
-        if (dup) { ++skipped; continue; }
-
-        Account a;
-        a.id       = NewAccId();
-        a.account  = acc;
-        a.password = row.size() > 1 ? row[1] : L"";
-        if (row.size() > 2)
-        {
-            std::wstring s = TrimStr(row[2]);
-            a.sell = (s == L"Y" || s == L"y" || s == L"已卖" || s == L"1");
-        }
-        a.note      = row.size() > 3 ? row[3] : L"";
-        a.updatedAt = NowMs();
-        list.push_back(std::move(a));
-        ++added;
-    }
-
-    if (added > 0) AccTouch();
+    AccImportStat stat = AccImportApply(&AccList(), raw);
+    if (stat.added > 0 || stat.merged > 0) AccTouch();
     AccViewRefresh();
     RepaintNow();
-
-    wchar_t msg[160];
-    _snwprintf(msg, 160, L"新增 %d 个，跳过重复 %d 个。", added, skipped);
-    msg[159] = L'\0';
-    MessageBoxW(g_hwnd, msg, kAppName, MB_ICONINFORMATION);
+    AccImportResult(stat);
 }
 
 static void AccDelete(int index)
@@ -2019,6 +2399,82 @@ void AccSelfTest()
         ParseCsv(std::wstring(L"账号,密码,备注\r\nx1,\"p,a\"\"b\",备注1\r\nx2,p2,\r\n"));
     check(parsed.size() == 3, L"CSV 解析出行数 3");
     check(parsed.size() > 1 && parsed[1][1] == L"p,a\"b", L"CSV 引号字段解析");
+
+    // 导入（合并）：制表符 + 中文状态 + 多一列创建时间
+    {
+        std::vector<Account> lst;
+        Account e;
+        e.id = L"e1"; e.account = L"old001"; e.password = L"keep"; e.note = L""; e.sell = false;
+        lst.push_back(e);
+        Account sold;
+        sold.id = L"e2"; sold.account = L"sold001"; sold.password = L"p"; sold.note = L"n"; sold.sell = false;
+        AccAppendHist(sold, false, L"手工记过");
+        lst.push_back(sold);
+
+        std::wstring tsvIn =
+            L"账号\t密码\t备注\t状态\t创建时间\r\n"
+            L"old001\t\t新备注补空\t已卖\t20261212-101615\r\n"
+            L"sold001\t\t\t已卖\t20261212-101615\r\n"
+            L"new001\tpw1\t福\t未卖\t20261212-101423\r\n"
+            L"new002\tpw2\t\t已卖\t20261214-105222\r\n";
+
+        AccImportStat st = AccImportApply(&lst, tsvIn);
+        check(st.added == 2, L"导入：新增 2 个");
+        check(lst.size() == 4, L"导入：同账号不重复，合并后 4 个");
+        check(st.aligned == 1 && st.stateDiff == 1, L"导入：无历史对齐 / 有历史不动");
+
+        Account* o = nullptr;
+        Account* s = nullptr;
+        Account* n2 = nullptr;
+        for (size_t i = 0; i < lst.size(); ++i)
+        {
+            if (lst[i].account == L"old001") o = &lst[i];
+            else if (lst[i].account == L"sold001") s = &lst[i];
+            else if (lst[i].account == L"new002") n2 = &lst[i];
+        }
+        check(o && o->password == L"keep", L"导入：已有密码不被覆盖");
+        check(o && o->note == L"新备注补空", L"导入：空备注被补上");
+        check(o && o->sell && o->hist.size() == 1, L"导入：没历史的号按文件对齐状态并记历史");
+        check(s && !s->sell && s->hist.size() == 1, L"导入：已有历史的号状态不动");
+        check(n2 && n2->sell && n2->hist.size() == 1 &&
+              n2->hist[0].note.find(L"20261214") != std::wstring::npos,
+              L"导入：新号已卖带原创建时间");
+    }
+
+    // 老格式（CSV + Y/N + 无表头）也还认
+    {
+        std::vector<Account> lst;
+        AccImportStat st = AccImportApply(&lst, std::wstring(L"a1,p1,Y,备注1\r\na2,p2,N,\r\n"));
+        check(st.added == 2 && lst.size() == 2, L"导入：无表头 Y/N 两行");
+        check(!lst.empty() && lst[0].sell && lst[0].note == L"备注1", L"导入：无表头按位置认状态与备注");
+    }
+
+    // 导出 / 导入是同一种表：导回去不多号、时间也保住
+    {
+        std::vector<Account> lst;
+        Account x;
+        x.id = L"x1"; x.account = L"rt001"; x.password = L"pw"; x.note = L"备,注"; x.sell = true;
+        x.createdAt = AccParseStamp(L"20261212-101615");
+        x.updatedAt = x.createdAt;
+        lst.push_back(x);
+
+        std::vector<int> rr = { 0 };
+        std::wstring tbl = AccTableText(lst, rr);
+        check(tbl.find(L"账号\t密码\t备注\t状态\t创建时间") == 0, L"导出：表头和旧导出一致");
+        check(tbl.find(L"rt001\tpw\t备,注\t已卖\t20261212-101615") != std::wstring::npos,
+              L"导出：中文状态 + 创建时间");
+
+        AccImportStat back = AccImportApply(&lst, tbl);
+        check(back.added == 0 && back.merged == 0 && lst.size() == 1, L"导出再导入：不多号不改值");
+
+        std::vector<Account> fresh;
+        AccImportApply(&fresh, tbl);
+        check(fresh.size() == 1 && fresh[0].createdAt == x.createdAt, L"导出再导入：创建时间还原");
+        check(fresh.size() == 1 && fresh[0].sell && fresh[0].note == L"备,注", L"导出再导入：状态和备注还原");
+
+        AccImportStat none = AccImportApply(&fresh, std::wstring(L"   "));
+        check(none.added == 0 && fresh.size() == 1, L"导入：空文件不炸");
+    }
 
     // 快捷执行
     std::wstring cmd = AccExecCmd(L"\"D:\\x y\\a.exe\" --u \"{account}\" --p \"{password}\" --n {note}",

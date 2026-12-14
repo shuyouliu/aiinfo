@@ -129,6 +129,7 @@ struct Account {
     std::wstring password;
     std::wstring note;
     bool         sell = false;      // 卖状态：true=已卖(Y) false=未卖(N)
+    long long    createdAt = 0;     // 建号时间（导出「创建时间」列用）
     long long    updatedAt = 0;
     std::vector<AccHistEntry> hist;
 };

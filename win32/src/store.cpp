@@ -587,6 +587,8 @@ void StoreLoad()
                                                       : (sl->type == JsonValue::Num && sl->num != 0);
                                 const JsonValue* au = it->Get(L"updatedAt");
                                 a.updatedAt = (au && au->type == JsonValue::Num) ? (long long)au->num : back.updatedAt;
+                                const JsonValue* ca = it->Get(L"createdAt");
+                                a.createdAt = (ca && ca->type == JsonValue::Num) ? (long long)ca->num : a.updatedAt;
 
                                 const JsonValue* hs = it->Get(L"hist");
                                 if (hs && hs->type == JsonValue::Arr)
@@ -739,6 +741,7 @@ static std::wstring SerializeStore()
                        L"\"password\": \"" + JsonEscape(a.password) + L"\", "
                        L"\"note\": \"" + JsonEscape(a.note) + L"\", "
                        L"\"sell\": " + (a.sell ? L"true" : L"false") + L", "
+                       L"\"createdAt\": " + FormatInt(a.createdAt > 0 ? a.createdAt : a.updatedAt) + L", "
                        L"\"updatedAt\": " + FormatInt(a.updatedAt);
                 if (a.hist.empty())
                 {
