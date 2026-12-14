@@ -290,7 +290,7 @@ void Paint()
     BLENDFUNCTION bf;
     bf.BlendOp             = AC_SRC_OVER;
     bf.BlendFlags          = 0;
-    bf.SourceConstantAlpha = 255;
+    bf.SourceConstantAlpha = (BYTE)(g_ui.winAlpha < 0 ? 0 : (g_ui.winAlpha > 255 ? 255 : g_ui.winAlpha));
     bf.AlphaFormat         = AC_SRC_ALPHA;
 
     HDC screen = GetDC(nullptr);
@@ -322,6 +322,7 @@ void InvalidateAll()
 // ------------------------------------------------------------------ 拖动
 void StartWindowDrag()
 {
+    FloatResetDrift();          // 拖动前先把防烧屏偏移抹掉，存位置时才不会把偏移带进配置
     g_ui.dragging  = true;
     g_ui.dragMoved = false;
     g_ui.miniClick = false;
@@ -423,6 +424,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         break;
 
     case WM_MOUSEMOVE:
+        FloatActivity();
         if (!g_trackingMouse)
         {
             TRACKMOUSEEVENT tme;
@@ -445,28 +447,34 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 0;
 
     case WM_LBUTTONDOWN:
+        FloatActivity();
         OnLButtonDown(wParam, lParam);
         return 0;
 
     case WM_LBUTTONUP:
+        FloatActivity();
         OnLButtonUp(wParam, lParam);
         return 0;
 
     case WM_LBUTTONDBLCLK:
+        FloatActivity();
         OnLButtonDblClk(wParam, lParam);
         return 0;
 
     case WM_RBUTTONUP:
+        FloatActivity();
         OnRButtonUp(wParam, lParam);
         return 0;
 
     case WM_MOUSEWHEEL:
+        FloatActivity();
         OnMouseWheel(wParam, lParam);
         return 0;
 
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
     {
+        FloatActivity();
         LRESULT r = OnKeyDown(wParam, lParam);
         if (r == 0) return 0;
         break;
@@ -514,6 +522,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             // 历史每分钟最多一条：有改动就等整分钟
             HistoryTick();
+            FloatTick();        // 闲置淡出 + 定时微移
             if (need) RepaintNow();
             return 0;
         }
@@ -731,6 +740,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
     RepaintNow();
     AddTrayIcon();
     SetTimer(g_hwnd, 1, 200, nullptr);
+    FloatActivity();      // 闲置计时从现在开始算，别一启动就淡
 
 // 全局 F10 截屏（可在菜单里关掉）
     if (g_cfg.shotKey) ShotHotkeyRegister(g_hwnd);

@@ -92,6 +92,8 @@ struct Config {
     int  miniX        = INT_MIN;         // 折叠小胶囊的位置，和卡片分开存，互不影响
     int  miniY        = INT_MIN;
     int  shotKey      = 1;               // 1 = 全局 F10 截屏
+    int  floatDrift   = 1;               // 1 = 折叠胶囊隔一会儿挪几个像素（防烧屏）
+    int  floatFade    = 1;               // 1 = 折叠胶囊闲置后自动淡出
     int  cardW        = (int)kCardW;     // 展开态卡片宽（拖边改）
     int  cardH        = (int)kCardH;
     int  sideW        = (int)kSideW;     // 左栏宽（拖分隔条改）
@@ -279,6 +281,14 @@ struct UiState {
     int       projDragFrom  = -1;       // 被拖的项目下标
     int       projDragTo    = -1;       // 目标缝位（0..项目数），缝位在行与行之间
     float     projDragY0    = 0.0f;     // 按下时的纵坐标（卡片坐标）
+
+    // 防烧屏：胶囊微移 + 闲置淡出
+    int       driftDx       = 0;        // 当前微移偏移（物理像素，只影响显示，不写回配置）
+    int       driftDy       = 0;
+    int       driftStep     = 0;        // 偏移表的游标，轮着用，肉眼几乎是随机
+    DWORD     driftNext     = 0;        // 下次微移的时刻
+    DWORD     lastAct       = 0;        // 最后一次操作时刻，闲置从这儿算
+    int       winAlpha      = 255;      // 整窗 alpha（0..255），闲置时压下去
 };
 
 // ------------------------------------------------------------------ 全局
@@ -572,6 +582,10 @@ void   LayoutCompute();
 void   LAYOUT_ApplyToWindow(bool reposition);
 void   LAYOUT_SetCardSize(int cardW, int cardH, int winX, int winY);  // 改窗口大小（左上角给物理像素）
 void   LAYOUT_SetSideW(int sideW);                                     // 只改左栏宽，窗口尺寸不变
+void   LAYOUT_ApplyDrift();                                            // 只把微移偏移应用到窗口位置，不动配置
+void   FloatTick();                                                    // 200ms 一跳：闲置淡出 + 定时微移
+void   FloatActivity();                                                // 有人碰窗口就记一下，闲置计时归零
+void   FloatResetDrift();                                              // 偏移归零并贴回配置里的坐标
 void   Paint();
 void   InvalidateAll();
 void   RepaintNow();

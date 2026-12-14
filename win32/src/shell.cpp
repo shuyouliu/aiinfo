@@ -25,6 +25,8 @@ enum : UINT {
     IDM_DATADIR_OPEN  = 2073,
 IDM_SHOT          = 2080,      // 立刻截屏
     IDM_SHOT_KEY      = 2081,      // 全局 F10 开关
+    IDM_FLOAT_DRIFT   = 2082,      // 胶囊微移（防烧屏）
+    IDM_FLOAT_FADE    = 2083,      // 闲置淡出
     IDM_ACCOUNTS      = 2100,      // 切到「账号」页（本项目）
     IDM_ACC_EXEC_CMD  = 2101,      // 设置账号执行命令…
     IDM_EXIT       = 2090,
@@ -232,6 +234,8 @@ void LoadConfigNow()
     g_cfg.miniX        = IniInt(L"MiniX", INT_MIN);
     g_cfg.miniY        = IniInt(L"MiniY", INT_MIN);
     g_cfg.shotKey      = IniInt(L"ShotKey", 1) != 0 ? 1 : 0;
+    g_cfg.floatDrift   = IniInt(L"FloatDrift", 1) != 0 ? 1 : 0;
+    g_cfg.floatFade    = IniInt(L"FloatFade", 1) != 0 ? 1 : 0;
 
     // 老配置只有一个位置：折叠态先沿用原来那个点，免得升级后胶囊自己跳走
     if ((g_cfg.miniX == INT_MIN || g_cfg.miniY == INT_MIN) &&
@@ -279,6 +283,8 @@ void SaveConfigNow()
     IniSet(L"MiniX", g_cfg.miniX);
     IniSet(L"MiniY", g_cfg.miniY);
     IniSet(L"ShotKey", g_cfg.shotKey);
+    IniSet(L"FloatDrift", g_cfg.floatDrift);
+    IniSet(L"FloatFade", g_cfg.floatFade);
     IniSet(L"CardW", g_cfg.cardW);
     IniSet(L"CardH", g_cfg.cardH);
     IniSet(L"SideW", g_cfg.sideW);
@@ -418,6 +424,11 @@ void LAYOUT_ApplyToWindow(bool reposition)
             *px = x;
             *py = y;
         }
+        if (g_cfg.collapsed)   // 折叠态带上防烧屏偏移，配置里仍是原始坐标
+        {
+            x += g_ui.driftDx;
+            y += g_ui.driftDy;
+        }
     }
     else
     {
@@ -430,6 +441,157 @@ void LAYOUT_ApplyToWindow(bool reposition)
                  x, y, (int)g_lay.winW, (int)g_lay.winH,
                  SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     RepaintNow();
+}
+
+// ------------------------------------------------------------------ 防烧屏
+// 折叠胶囊长时间钉在一个点上，OLED 屏早晚会留下影子。这里两招：
+//   1) 每隔一会儿把胶囊挪几个像素，热门像素被摊开，肉眼几乎看不出来；
+//   2) 闲置半分钟后把整窗压暗，动一下鼠标立刻恢复。
+// 偏移只作用在显示位置，配置里的 MiniX/MiniY 始终是原始坐标，拖走也不会把偏移存进去。
+static const int kDriftSeq[8][2] = {
+    {  1,  0 }, { -1,  1 }, {  0, -1 }, {  1,  1 },
+    { -1, -1 }, {  1, -1 }, { -1,  0 }, {  0,  1 }
+};
+
+static int DriftAmp()
+{
+    int a = (int)(2.0f * g_s + 0.5f);
+    if (a < 2) a = 2;
+    if (a > 6) a = 6;
+    return a;
+}
+
+static void CanonicalPos(int* x, int* y)
+{
+    if (g_cfg.collapsed) { *x = g_cfg.miniX; *y = g_cfg.miniY; }
+    else                 { *x = g_cfg.x;     *y = g_cfg.y; }
+}
+
+// 测试用：设了 ASANINFO_FLOATLOG=<文件> 就把每次偏移/透明度变化写一行，虚拟桌面里核对用
+static const std::wstring& FloatLogPath()
+{
+    static std::wstring s_path;
+    static bool s_done = false;
+    if (!s_done)
+    {
+        s_done = true;
+        wchar_t buf[MAX_PATH * 2] = { 0 };
+        if (GetEnvironmentVariableW(L"ASANINFO_FLOATLOG", buf, MAX_PATH * 2) > 0) s_path = buf;
+    }
+    return s_path;
+}
+
+static void FloatLogLine(const char* text)
+{
+    const std::wstring& p = FloatLogPath();
+    if (p.empty()) return;
+    HANDLE h = CreateFileW(p.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    char line[96];
+    int n = _snprintf(line, sizeof(line) - 3, "%lu %s\r\n", (unsigned long)GetTickCount(), text);
+    if (n < 0) n = 0;
+    if (n > (int)sizeof(line) - 3) n = (int)sizeof(line) - 3;
+    DWORD wrote = 0;
+    WriteFile(h, line, (DWORD)n, &wrote, nullptr);
+    CloseHandle(h);
+}
+
+void LAYOUT_ApplyDrift()
+{
+    if (!g_hwnd) return;
+    int x = 0, y = 0;
+    CanonicalPos(&x, &y);
+    if (x == INT_MIN || y == INT_MIN) return;
+    if (g_cfg.collapsed) { x += g_ui.driftDx; y += g_ui.driftDy; }
+    SetWindowPos(g_hwnd, nullptr, x, y, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+void FloatResetDrift()
+{
+    g_ui.driftDx   = 0;
+    g_ui.driftDy   = 0;
+    g_ui.driftStep = 0;
+    LAYOUT_ApplyDrift();
+}
+
+void FloatActivity()
+{
+    g_ui.lastAct = GetTickCount();
+    if (g_ui.winAlpha != 255)
+    {
+        g_ui.winAlpha = 255;
+        FloatLogLine("alpha=255 (activity)");
+        if (g_hwnd) RepaintNow();
+    }
+}
+
+void FloatTick()
+{
+    if (!g_hwnd) return;
+    const DWORD now = GetTickCount();
+    if (g_ui.lastAct == 0) g_ui.lastAct = now;
+
+    // 1) 闲置淡出：只压折叠胶囊；展开的卡片正在用，不动它。
+    //    穿透模式下收不到鼠标消息，没法靠「鼠标进来」恢复，所以那边不淡
+    int target = 255;
+    if (g_cfg.floatFade && g_cfg.collapsed && !g_cfg.clickThrough &&
+        !g_ui.dragging && !g_ui.resizing &&
+        (DWORD)(now - g_ui.lastAct) > 30000)
+        target = 70;
+
+    if (g_ui.winAlpha != target)
+    {
+        int a = g_ui.winAlpha;
+        if (a < target) { a += 24; if (a > target) a = target; }
+        else            { a -= 24; if (a < target) a = target; }
+        g_ui.winAlpha = a;
+        {
+            char line[32];
+            _snprintf(line, sizeof(line), "alpha=%d", a);
+            line[sizeof(line) - 1] = '\0';
+            FloatLogLine(line);
+        }
+        RepaintNow();
+    }
+
+    // 2) 微移：只在折叠态、没人拖、指针不压在上面时挪
+    bool canDrift = g_cfg.floatDrift && g_cfg.collapsed && !g_ui.dragging && !g_ui.resizing;
+    if (canDrift)
+    {
+        POINT pt = { 0, 0 };
+        GetCursorPos(&pt);
+        RECT rc = { 0, 0, 0, 0 };
+        GetWindowRect(g_hwnd, &rc);
+        InflateRect(&rc, 8, 8);
+        if (PtInRect(&rc, pt)) canDrift = false;
+    }
+
+    if (!canDrift)
+    {
+        if (g_ui.driftDx != 0 || g_ui.driftDy != 0) FloatResetDrift();
+        g_ui.driftNext = now + 45000;
+        return;
+    }
+
+    if (g_ui.driftNext == 0) { g_ui.driftNext = now + 45000; return; }
+    if ((int)(now - g_ui.driftNext) < 0) return;
+
+    const int* d = kDriftSeq[g_ui.driftStep % 8];
+    ++g_ui.driftStep;
+    if (g_ui.driftStep >= 64) g_ui.driftStep = 0;
+    const int amp = DriftAmp();
+    g_ui.driftDx   = d[0] * amp;
+    g_ui.driftDy   = d[1] * amp;
+    g_ui.driftNext = now + 45000;
+    LAYOUT_ApplyDrift();
+    {
+        char line[48];
+        _snprintf(line, sizeof(line), "drift=%d,%d step=%d", g_ui.driftDx, g_ui.driftDy, g_ui.driftStep);
+        line[sizeof(line) - 1] = '\0';
+        FloatLogLine(line);
+    }
 }
 
 // 改窗口大小：宽高（DIP）+ 左上角（物理像素）。拖左边/上边时调用方自己算好新坐标，
@@ -470,7 +632,12 @@ void ToggleCollapsed(bool collapsed)
 {
     if (g_cfg.collapsed == collapsed) return;
     g_cfg.collapsed = collapsed;
+    g_ui.driftDx = 0;
+    g_ui.driftDy = 0;
+    g_ui.driftStep = 0;
+    g_ui.driftNext = 0;
     LAYOUT_ApplyToWindow(true);    // 换形态就换到该形态自己的坐标
+    FloatActivity();               // 刚折叠完别立刻淡下去
     SaveConfigNow();
 }
 
@@ -534,6 +701,13 @@ void ShowWindowMenu()
     AppendMenuW(menu, MF_STRING, IDM_SHOT, L"截屏（F10）");
     AppendMenuW(menu, MF_STRING | (g_cfg.shotKey ? MF_CHECKED : 0), IDM_SHOT_KEY,
                 L"F10 全局截屏（任何窗口下都生效）");
+
+    HMENU burn = CreatePopupMenu();
+    AppendMenuW(burn, MF_STRING | (g_cfg.floatDrift ? MF_CHECKED : 0), IDM_FLOAT_DRIFT,
+                L"胶囊定时微移几个像素");
+    AppendMenuW(burn, MF_STRING | (g_cfg.floatFade ? MF_CHECKED : 0), IDM_FLOAT_FADE,
+                L"闲置 30 秒后淡出");
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)burn, L"防烧屏（折叠小条）");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     HMENU theme = CreatePopupMenu();
@@ -637,6 +811,19 @@ void ShowWindowMenu()
         }
         SaveConfigNow();
         RepaintNow();
+        break;
+    case IDM_FLOAT_DRIFT:
+        g_cfg.floatDrift = g_cfg.floatDrift ? 0 : 1;
+        if (!g_cfg.floatDrift) FloatResetDrift();
+        else                   g_ui.driftNext = 0;
+        SaveConfigNow();
+        UiSetToast(g_cfg.floatDrift ? L"胶囊微移已开启（约 45 秒挪一次）" : L"胶囊微移已关闭");
+        break;
+    case IDM_FLOAT_FADE:
+        g_cfg.floatFade = g_cfg.floatFade ? 0 : 1;
+        FloatActivity();
+        SaveConfigNow();
+        UiSetToast(g_cfg.floatFade ? L"闲置淡出已开启（30 秒后变淡）" : L"闲置淡出已关闭");
         break;
     case IDM_THEME_DARK:
         g_cfg.theme = 0;
