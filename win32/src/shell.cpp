@@ -244,6 +244,7 @@ void LoadConfigNow()
     g_cfg.cardH        = IniInt(L"CardH", (int)kCardH);
     g_cfg.sideW        = IniInt(L"SideW", (int)kSideW);
     g_cfg.jzExe        = IniStr(L"JzExe", L"");
+    g_cfg.execCmd      = IniStr(L"ExecCmd", L"");
 
     if (fresh)
     {
@@ -282,6 +283,7 @@ void SaveConfigNow()
     IniSet(L"CardH", g_cfg.cardH);
     IniSet(L"SideW", g_cfg.sideW);
     IniSetStr(L"JzExe", g_cfg.jzExe);
+    IniSetStr(L"ExecCmd", g_cfg.execCmd);
 }
 
 // ------------------------------------------------------------------ 自启

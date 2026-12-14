@@ -2,8 +2,9 @@
 // 一个账号 = 账号 + 密码 + 备注 + 卖状态（Y/N）。
 // 卖状态每变一次追加一条历史（时间 + 变更后状态 + 说明），历史只追加不改写，
 // 存在 data\accounts.json 里。点列表某一行，右侧就是它的历史和资料。
-// 快捷登录不自己爬窗口：调用 jzauto 的「机战账号队列.exe --login 账号 密码 等待秒数」，
-// 登录过程、窗口识别、脚本都在 jzauto 里，这里只负责把账号密码递过去。
+// 快捷执行不自己爬窗口：跑一行命令（ini 的 ExecCmd），命令里用 {account} {password}
+// 占位，执行时换成选中账号的值。默认模板指向 jzauto 的
+// 「机战账号队列.exe --login 账号 密码 等待秒数」，登录过程仍归 jzauto 管。
 #include "common.h"
 #include <commctrl.h>
 #include <commdlg.h>
@@ -292,8 +293,10 @@ static std::vector<std::vector<std::wstring>> ParseCsv(const std::wstring& text)
     return rows;
 }
 
-// ------------------------------------------------------------------ 快捷登录
-// 找 jzauto 的登录器：ini 里配的优先，没配就按常见位置猜
+// ------------------------------------------------------------------ 快捷执行
+// 不自己爬游戏窗口：把一行命令交给系统跑，命令里用占位符带账号密码。
+// 模板存在 ini 的 ExecCmd，例如：
+//   "D:\mywork\jzauto\机战账号队列.exe" --login "{account}" "{password}" 120
 static std::wstring AccProbeLoginExe()
 {
     std::wstring configured = TrimStr(g_cfg.jzExe);
@@ -316,35 +319,88 @@ static std::wstring AccProbeLoginExe()
     return L"";
 }
 
-// 拼命令行：给自检和实际启动共用，方便单独验证
-static std::wstring AccLoginCmd(const std::wstring& exe, const std::wstring& account,
-                                const std::wstring& password, int waitSec)
+static void ReplaceAllStr(std::wstring& s, const std::wstring& from, const std::wstring& to)
 {
-    return L"\"" + exe + L"\" --login \"" + account + L"\" \"" + password + L"\" " +
-           FormatInt(waitSec);
+    if (from.empty()) return;
+    size_t pos = 0;
+    while ((pos = s.find(from, pos)) != std::wstring::npos)
+    {
+        s.replace(pos, from.size(), to);
+        pos += to.size();
+    }
 }
 
-static bool AccLoginRun(int index, std::wstring* outMsg)
+// 没配模板就用 jzauto 的默认命令；连 jzauto 都找不到就返回空，让上层提示去设置
+static std::wstring AccExecTemplate(bool* fromDefault)
+{
+    std::wstring t = TrimStr(g_cfg.execCmd);
+    if (!t.empty()) { if (fromDefault) *fromDefault = false; return t; }
+
+    if (fromDefault) *fromDefault = true;
+    std::wstring exe = AccProbeLoginExe();
+    if (exe.empty()) return L"";
+    return L"\"" + exe + L"\" --login \"{account}\" \"{password}\" 120";
+}
+
+// 占位符替换：中英文写法都认，方便不看文档也能猜对
+static std::wstring AccExecCmd(const std::wstring& tpl, const std::wstring& account,
+                               const std::wstring& password, const std::wstring& note,
+                               const std::wstring& id)
+{
+    std::wstring cmd = tpl;
+    ReplaceAllStr(cmd, L"{account}",  account);
+    ReplaceAllStr(cmd, L"{password}", password);
+    ReplaceAllStr(cmd, L"{note}",     note);
+    ReplaceAllStr(cmd, L"{id}",       id);
+    ReplaceAllStr(cmd, L"{账号}",     account);
+    ReplaceAllStr(cmd, L"{密码}",     password);
+    ReplaceAllStr(cmd, L"{备注}",     note);
+    return cmd;
+}
+
+// 从命令行里取程序路径：用于决定工作目录（模板首段可能就是 exe）
+static std::wstring AccExeFromCmd(const std::wstring& cmd)
+{
+    size_t b = cmd.find_first_not_of(L" \t");
+    if (b == std::wstring::npos) return L"";
+    if (cmd[b] == L'"')
+    {
+        size_t e = cmd.find(L'"', b + 1);
+        if (e == std::wstring::npos) return L"";
+        return cmd.substr(b + 1, e - b - 1);
+    }
+    size_t e = cmd.find_first_of(L" \t", b);
+    return cmd.substr(b, e == std::wstring::npos ? std::wstring::npos : e - b);
+}
+
+static bool AccExecRun(int index, std::wstring* outMsg)
 {
     Account* a = AccAt(index);
     if (!a) { if (outMsg) *outMsg = L"没选中账号"; return false; }
     if (a->account.empty()) { if (outMsg) *outMsg = L"这个账号还没填账号名"; return false; }
 
-    std::wstring exe = AccProbeLoginExe();
-    if (exe.empty())
+    bool isDefault = false;
+    std::wstring tpl = AccExecTemplate(&isDefault);
+    if (tpl.empty())
     {
-        if (outMsg) *outMsg = L"没找到「机战账号队列.exe」";
+        if (outMsg)
+            *outMsg = L"还没设置执行命令。点「设置执行命令…」填一行，比如：\n"
+                      L"\"D:\\soft\\xx.exe\" --user {account} --pwd {password}";
         return false;
     }
 
-    std::wstring cmd = AccLoginCmd(exe, a->account, a->password, 120);
-    std::wstring workDir = exe;
-    size_t slash = workDir.find_last_of(L'\\');
-    if (slash != std::wstring::npos) workDir = workDir.substr(0, slash);
-    else                             workDir.clear();
-
+    std::wstring cmd = AccExecCmd(tpl, a->account, a->password, a->note, a->id);
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(L'\0');
+
+    // 能认出程序路径就把工作目录设到它旁边，相对路径的配置才找得到
+    std::wstring workDir;
+    std::wstring exePath = AccExeFromCmd(cmd);
+    if (!exePath.empty() && FileExists(exePath))
+    {
+        size_t slash = exePath.find_last_of(L'\\');
+        if (slash != std::wstring::npos) workDir = exePath.substr(0, slash);
+    }
 
     STARTUPINFOW si;
     ZeroMemory(&si, sizeof(si));
@@ -352,18 +408,24 @@ static bool AccLoginRun(int index, std::wstring* outMsg)
     PROCESS_INFORMATION pi;
     ZeroMemory(&pi, sizeof(pi));
 
-    BOOL ok = CreateProcessW(exe.c_str(), buf.data(), nullptr, nullptr, FALSE,
+    BOOL ok = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE,
                              0, nullptr, workDir.empty() ? nullptr : workDir.c_str(),
                              &si, &pi);
     if (!ok)
     {
-        if (outMsg) *outMsg = L"启动失败：" + exe;
+        if (outMsg) *outMsg = L"启动失败（" + std::to_wstring(GetLastError()) + L"）：" + cmd;
         return false;
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 
-    if (outMsg) *outMsg = L"已把 " + a->account + L" 交给登录器，进度见 jzauto\\logs\\login.txt";
+    std::wstring name = exePath;
+    size_t slash = name.find_last_of(L'\\');
+    if (slash != std::wstring::npos) name = name.substr(slash + 1);
+
+    if (outMsg)
+        *outMsg = L"已执行 " + a->account + (name.empty() ? L"" : (L" → " + name)) +
+                  (isDefault ? L"（默认 jzauto 命令）" : L"");
     return true;
 }
 
@@ -1266,27 +1328,207 @@ static void AccCopyRows()
     SetWindowTextW(g_hInfo, msg);
 }
 
-static void AccPickLoginExe()
+// ------------------------------------------------------------------ 设置执行命令
+// 一行命令模板：{account} {password} {note} {id}（也认 {账号}{密码}{备注}）
+enum { kExHint = 4001, kExEdit, kExSave, kExReset, kExCancel };
+
+static HWND g_hEx       = nullptr;
+static HWND g_hExHint   = nullptr;
+static HWND g_hExEdit   = nullptr;
+static HWND g_hExSave   = nullptr;
+static HWND g_hExReset  = nullptr;
+static HWND g_hExCancel = nullptr;
+
+static const wchar_t* kAccExecClass = L"AsanInfoAccExec";
+
+static void ExRelayout(HWND wnd)
 {
-    wchar_t file[MAX_PATH];
-    lstrcpynW(file, g_cfg.jzExe.empty() ? AccProbeLoginExe().c_str() : g_cfg.jzExe.c_str(), MAX_PATH);
+    RECT rc;
+    GetClientRect(wnd, &rc);
+    int s   = (int)(g_s < 1.0f ? 1.0f : g_s);
+    int pad = 14 * s;
+    int gap = 10 * s;
+    int w   = rc.right - pad * 2;
 
-    OPENFILENAMEW ofn;
-    ZeroMemory(&ofn, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner   = g_hAcc;
-    ofn.lpstrFilter = L"程序 (*.exe)\0*.exe\0所有文件 (*.*)\0*.*\0";
-    ofn.lpstrFile   = file;
-    ofn.nMaxFile    = MAX_PATH;
-    ofn.lpstrTitle  = L"选快捷登录用的「机战账号队列.exe」";
-    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    if (!GetOpenFileNameW(&ofn)) return;
 
-    g_cfg.jzExe = file;
+    int y = pad;
+    MoveWindow(g_hExHint, pad, y, w, 46 * s, TRUE);
+    y += 46 * s + gap - 2 * s;
+
+    int bh  = 30 * s;
+    int btnY = rc.bottom - pad - bh;
+    int editH = btnY - gap - y;
+    if (editH < 40 * s) editH = 40 * s;
+    MoveWindow(g_hExEdit, pad, y, w, editH, TRUE);
+
+    int bw = 96 * s;
+    int bx = pad;
+    MoveWindow(g_hExSave,  bx, btnY, bw, bh, TRUE); bx += bw + 8 * s;
+    MoveWindow(g_hExReset, bx, btnY, 150 * s, bh, TRUE);
+
+    bx = rc.right - pad - bw;
+    MoveWindow(g_hExCancel, bx, btnY, bw, bh, TRUE);
+}
+
+// 多行 EDIT 里回车要换行，所以这里只接 Esc
+static LRESULT CALLBACK ExKeyHook(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR ref)
+{
+    if (m == WM_KEYDOWN && w == VK_ESCAPE)
+    {
+        PostMessageW(GetParent(h), WM_COMMAND, MAKEWPARAM((WORD)kExCancel, BN_CLICKED), 0);
+        return 0;
+    }
+    return DefSubclassProc(h, m, w, l);
+}
+
+static void ExSaveNow(HWND wnd)
+{
+    int len = GetWindowTextLengthW(g_hExEdit);
+    std::vector<wchar_t> buf((size_t)len + 2, 0);
+    GetWindowTextW(g_hExEdit, buf.data(), len + 2);
+    std::wstring tpl = TrimStr(buf.data());
+
+    g_cfg.execCmd = tpl;
     SaveConfigNow();
-    RefreshList(g_hAcc, FocusIndex());
-    MessageBoxW(g_hAcc, (std::wstring(L"已记住快捷登录程序：\n") + file).c_str(),
-                kAppName, MB_ICONINFORMATION);
+    DestroyWindow(wnd);
+
+    if (tpl.empty()) SetWindowTextW(g_hInfo, L"执行命令已清空（会退回默认 jzauto 命令）");
+    else             SetWindowTextW(g_hInfo, L"执行命令已保存");
+}
+
+static LRESULT CALLBACK ExProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_CREATE:
+    {
+        g_hExHint = CreateWindowExW(0, L"STATIC",
+                                    L"命令里用占位符，执行时换成选中账号的值：{account} 账号、"
+                                    L"{password} 密码、{note} 备注。\n"
+                                    L"例：\"D:\\soft\\xx.exe\" --user {account} --pwd {password}",
+                                    WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+                                    wnd, (HMENU)kExHint, g_hInst, nullptr);
+        g_hExEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP |
+                                    ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL,
+                                    0, 0, 0, 0, wnd, (HMENU)kExEdit, g_hInst, nullptr);
+        g_hExSave = CreateWindowExW(0, L"BUTTON", L"保存",
+                                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                    0, 0, 0, 0, wnd, (HMENU)kExSave, g_hInst, nullptr);
+        g_hExReset = CreateWindowExW(0, L"BUTTON", L"恢复默认（jzauto）",
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                                     0, 0, 0, 0, wnd, (HMENU)kExReset, g_hInst, nullptr);
+        g_hExCancel = CreateWindowExW(0, L"BUTTON", L"取消",
+                                      WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                                      0, 0, 0, 0, wnd, (HMENU)kExCancel, g_hInst, nullptr);
+
+        HWND all[] = { g_hExHint, g_hExEdit, g_hExSave, g_hExReset, g_hExCancel };
+        for (HWND h : all) SendMessageW(h, WM_SETFONT, (WPARAM)g_accFont, TRUE);
+        if (g_hExEdit) SendMessageW(g_hExEdit, WM_SETFONT, (WPARAM)g_accMono, TRUE);
+
+        SetWindowSubclass(g_hExEdit, ExKeyHook, 1, 0);
+        return 0;
+    }
+
+    case WM_SIZE:
+        ExRelayout(wnd);
+        return 0;
+
+    case WM_ERASEBKGND:
+    {
+        RECT rc;
+        GetClientRect(wnd, &rc);
+        FillRect((HDC)wp, &rc, g_accBg);
+        return 1;
+    }
+
+    case WM_CTLCOLORSTATIC:
+        SetBkColor((HDC)wp, RGB(247, 247, 249));
+        SetTextColor((HDC)wp, RGB(90, 90, 100));
+        return (LRESULT)g_accBg;
+
+    case WM_CTLCOLOREDIT:
+        SetBkColor((HDC)wp, RGB(255, 255, 255));
+        SetTextColor((HDC)wp, RGB(30, 30, 34));
+        return (LRESULT)g_accField;
+
+    case WM_COMMAND:
+    {
+        int id = LOWORD(wp);
+        if (id == kExSave) { ExSaveNow(wnd); return 0; }
+        if (id == kExReset)
+        {
+            std::wstring exe = AccProbeLoginExe();
+            std::wstring tpl = exe.empty()
+                ? L"\"" + std::wstring(L"D:\\mywork\\jzauto\\机战账号队列.exe") +
+                  L"\" --login \"{account}\" \"{password}\" 120"
+                : L"\"" + exe + L"\" --login \"{account}\" \"{password}\" 120";
+            SetWindowTextW(g_hExEdit, tpl.c_str());
+            SetFocus(g_hExEdit);
+            return 0;
+        }
+        if (id == kExCancel || id == IDCANCEL) { DestroyWindow(wnd); return 0; }
+        return 0;
+    }
+
+    case WM_CLOSE:
+        DestroyWindow(wnd);
+        return 0;
+
+    case WM_DESTROY:
+        g_hEx = nullptr;
+        g_hExHint = g_hExEdit = g_hExSave = g_hExReset = g_hExCancel = nullptr;
+        return 0;
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+static void ExOpen()
+{
+    if (g_hEx && IsWindow(g_hEx)) { SetForegroundWindow(g_hEx); return; }
+
+    static bool registered = false;
+    if (!registered)
+    {
+        WNDCLASSEXW wc;
+        ZeroMemory(&wc, sizeof(wc));
+        wc.cbSize        = sizeof(wc);
+        wc.style         = CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc   = ExProc;
+        wc.hInstance     = g_hInst;
+        wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = nullptr;
+        wc.lpszClassName = kAccExecClass;
+        if (!RegisterClassExW(&wc)) return;
+        registered = true;
+    }
+
+    int s = (int)(g_s < 1.0f ? 1.0f : g_s);
+    int w = (int)(620 * s);
+    int h = (int)(300 * s);
+
+    RECT owner;
+    GetWindowRect(g_hAcc ? g_hAcc : g_hwnd, &owner);
+    int x = owner.left + ((owner.right - owner.left) - w) / 2;
+    int y = owner.top + ((owner.bottom - owner.top) - h) / 2;
+
+    g_hEx = CreateWindowExW(WS_EX_DLGMODALFRAME, kAccExecClass, L"设置执行命令",
+                            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                            x, y, w, h, g_hAcc ? g_hAcc : g_hwnd, nullptr, g_hInst, nullptr);
+    if (!g_hEx) return;
+
+    bool isDefault = false;
+    std::wstring tpl = AccExecTemplate(&isDefault);
+    SetWindowTextW(g_hExEdit, tpl.c_str());
+
+    ShowWindow(g_hEx, SW_SHOW);
+    UpdateWindow(g_hEx);
+    SetForegroundWindow(g_hEx);
+
+    // 光标放到末尾，改命令最顺手
+    int len = GetWindowTextLengthW(g_hExEdit);
+    SendMessageW(g_hExEdit, EM_SETSEL, (WPARAM)len, (LPARAM)len);
+    SetFocus(g_hExEdit);
 }
 
 static void AccToggleAll(bool on)
@@ -1406,12 +1648,12 @@ static void AccCreateControls(HWND wnd)
     g_hBtnAdd    = CreateWindowExW(0, L"BUTTON", L"新增",       WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnAdd, g_hInst, nullptr);
     g_hBtnEdit   = CreateWindowExW(0, L"BUTTON", L"编辑",       WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnEdit, g_hInst, nullptr);
     g_hBtnSell   = CreateWindowExW(0, L"BUTTON", L"改卖状态…",  WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnSell, g_hInst, nullptr);
-    g_hBtnLogin  = CreateWindowExW(0, L"BUTTON", L"快捷登录",   WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnLogin, g_hInst, nullptr);
+    g_hBtnLogin  = CreateWindowExW(0, L"BUTTON", L"快捷执行",   WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnLogin, g_hInst, nullptr);
     g_hBtnCopy   = CreateWindowExW(0, L"BUTTON", L"复制选中",   WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnCopy, g_hInst, nullptr);
     g_hBtnExport = CreateWindowExW(0, L"BUTTON", L"导出选中",   WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnExport, g_hInst, nullptr);
     g_hBtnImport = CreateWindowExW(0, L"BUTTON", L"导入CSV",    WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnImport, g_hInst, nullptr);
     g_hBtnAll    = CreateWindowExW(0, L"BUTTON", L"全选/全不选", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnAll, g_hInst, nullptr);
-    g_hBtnJz     = CreateWindowExW(0, L"BUTTON", L"设置登录程序…", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnJz, g_hInst, nullptr);
+    g_hBtnJz     = CreateWindowExW(0, L"BUTTON", L"设置执行命令…", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnJz, g_hInst, nullptr);
     g_hBtnClose  = CreateWindowExW(0, L"BUTTON", L"关闭",       WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0,0,0,0, wnd, (HMENU)kIdBtnClose, g_hInst, nullptr);
 
     HWND texts[] = { g_hSearch, g_hInfo, g_hChkShow, g_hBtnAdd, g_hBtnEdit, g_hBtnSell,
@@ -1575,7 +1817,7 @@ static LRESULT CALLBACK AccProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 HMENU m = CreatePopupMenu();
                 AppendMenuW(m, MF_STRING, 1, L"编辑账号…");
                 AppendMenuW(m, MF_STRING, 2, L"改卖状态…");
-                AppendMenuW(m, MF_STRING, 3, L"快捷登录");
+                AppendMenuW(m, MF_STRING, 3, L"快捷执行");
                 AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(m, MF_STRING, 4, L"复制账号密码");
                 POINT pt;
@@ -1590,7 +1832,7 @@ static LRESULT CALLBACK AccProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 else if (cmd == 3)
                 {
                     std::wstring msg;
-                    AccLoginRun(di, &msg);
+                    AccExecRun(di, &msg);
                     SetWindowTextW(g_hInfo, msg.c_str());
                 }
                 else if (cmd == 4 && a)
@@ -1645,7 +1887,7 @@ static LRESULT CALLBACK AccProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (id == kIdBtnLogin)
             {
                 std::wstring msg;
-                if (AccLoginRun(di, &msg)) SetWindowTextW(g_hInfo, msg.c_str());
+                if (AccExecRun(di, &msg)) SetWindowTextW(g_hInfo, msg.c_str());
                 else                       MessageBoxW(wnd, msg.c_str(), kAppName, MB_ICONINFORMATION);
             }
             return 0;
@@ -1659,7 +1901,7 @@ static LRESULT CALLBACK AccProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             AccToggleAll(g_checked.empty());
             return 0;
         }
-        if (id == kIdBtnJz) { AccPickLoginExe(); return 0; }
+        if (id == kIdBtnJz) { ExOpen(); return 0; }
         return 0;
     }
 
@@ -1806,11 +2048,29 @@ void AccSelfTest()
         check(rows.size() > 1 && rows[1].size() == 3 && rows[1][1] == L"p,a\"b", L"CSV 引号字段解析");
     }
 
-    // 6) 登录命令拼接
+    // 6) 快捷执行：模板替换 / 默认模板 / 取程序路径
     {
-        std::wstring cmd = AccLoginCmd(L"D:\\mywork\\jzauto\\机战账号队列.exe", L"acc01", L"p w", 120);
-        check(cmd == L"\"D:\\mywork\\jzauto\\机战账号队列.exe\" --login \"acc01\" \"p w\" 120",
-              L"登录命令行拼装正确");
+        std::wstring tpl = L"\"D:\\soft\\xx.exe\" --user \"{account}\" --pwd \"{password}\" --m {note}";
+        std::wstring cmd = AccExecCmd(tpl, L"acc01", L"p w", L"大号", L"id9");
+        check(cmd == L"\"D:\\soft\\xx.exe\" --user \"acc01\" --pwd \"p w\" --m 大号",
+              L"占位符替换正确");
+
+        std::wstring zh = AccExecCmd(L"{账号}/{密码}/{备注}/{id}", L"a", L"b", L"c", L"d");
+        check(zh == L"a/b/c/d", L"中文占位符也认");
+
+        std::wstring same = AccExecCmd(L"--x {account}", L"a", L"b", L"c", L"d");
+        check(same == L"--x a", L"没用到的占位符不影响");
+
+        bool isDefault = false;
+        std::wstring def = AccExecTemplate(&isDefault);
+        check(g_cfg.execCmd.empty() ? (isDefault && (def.empty() || def.find(L"{account}") != std::wstring::npos))
+                                    : (!isDefault && def == TrimStr(g_cfg.execCmd)),
+              L"默认模板取 jzauto，配了就用配的");
+
+        check(AccExeFromCmd(L"\"D:\\soft\\a b\\x.exe\" --y 1") == L"D:\\soft\\a b\\x.exe",
+              L"命令行取程序路径（带空格）");
+        check(AccExeFromCmd(L"cmd /c echo hi") == L"cmd", L"命令行取程序路径（无引号）");
+
         std::wstring probed = AccProbeLoginExe();
         check(!probed.empty(), L"能找到「机战账号队列.exe」：" + probed);
     }

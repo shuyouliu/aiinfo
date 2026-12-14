@@ -95,7 +95,8 @@ struct Config {
     int  cardW        = (int)kCardW;     // 展开态卡片宽（拖边改）
     int  cardH        = (int)kCardH;
     int  sideW        = (int)kSideW;     // 左栏宽（拖分隔条改）
-    std::wstring jzExe;                 // 快捷登录用的登录器（机战账号队列.exe）路径
+    std::wstring jzExe;                 // 旧键 JzExe：快捷执行默认模板的来源（机战账号队列.exe）
+    std::wstring execCmd;               // 快捷执行的命令模板，含 {account} {password} 占位符
     std::wstring dataDir;               // 运行期解析出的数据目录，不写进 ini
 };
 
