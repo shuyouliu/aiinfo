@@ -183,6 +183,8 @@ powershell -ExecutionPolicy Bypass -File .\win32\build.ps1
 - 产物：`win32\bin\AsanInfo.exe`（单文件，无 DLL 依赖）
 - 仓库内自带 `toolchain\mingw` 时优先用它，其次找 WinLibs 安装目录，最后找 PATH 里的 `g++`
 - 关键编译选项：`-Os -s -static -fno-rtti -fno-exceptions -Wl,--gc-sections`
+- 每次提交都会在 GitHub Actions 的 Windows 机器上用 MSYS2 的 UCRT64 工具链重新编译一遍，
+  走的是同一个 `build.ps1`，所以这份脚本不会是「在我机器上能跑」的那种
 
 ## 数据与配置
 
