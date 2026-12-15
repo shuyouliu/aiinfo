@@ -3,8 +3,8 @@
 101 ICON "app.ico"
 
 1 VERSIONINFO
-FILEVERSION     2,1,1,0
-PRODUCTVERSION  2,1,1,0
+FILEVERSION     3,1,0,0
+PRODUCTVERSION  3,1,0,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          0x40004L
@@ -16,15 +16,24 @@ BEGIN
         BLOCK "080404b0"
         BEGIN
             VALUE "FileDescription",  "AsanInfo - floating project info panel"
-            VALUE "FileVersion",      "2.1.1.0"
+            VALUE "FileVersion",      "3.1.0.0"
             VALUE "InternalName",     "AsanInfo"
             VALUE "OriginalFilename", "AsanInfo.exe"
             VALUE "ProductName",      "AsanInfo"
-            VALUE "ProductVersion",   "2.1.1.0"
+            VALUE "ProductVersion",   "3.1.0.0"
+        END
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription",  "AsanInfo - floating project info panel"
+            VALUE "FileVersion",      "3.1.0.0"
+            VALUE "InternalName",     "AsanInfo"
+            VALUE "OriginalFilename", "AsanInfo.exe"
+            VALUE "ProductName",      "AsanInfo"
+            VALUE "ProductVersion",   "3.1.0.0"
         END
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x804, 1200
+        VALUE "Translation", 0x804, 1200, 0x409, 1200
     END
 END
