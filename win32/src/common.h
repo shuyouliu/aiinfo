@@ -265,6 +265,7 @@ struct UiState {
 
     bool      selectByDrag = false;
     bool      needRepaint  = true;
+    bool      ctrlDown     = false;     // Ctrl 是否按下（跟消息走，比 GetKeyState 可靠）
 
     // 滚动条
     bool      hoverScroll  = false;
@@ -461,6 +462,11 @@ void         DocRedo();
 void         DocSelectAll();
 void         DocSelectLine(int line);
 void         DocSelectParagraph(int line);
+
+// 剪贴板：单行输入框（搜索框、改名框）也要能复制粘贴，所以单独抽出来
+bool         ClipGetText(std::wstring* out);                  // 读 Unicode 文本，没有就返回 false
+void         ClipPutText(const std::wstring& text);           // 写 Unicode 文本
+std::wstring ClipFlattenText(const std::wstring& text);        // 多行压成一行（换行/制表符变空格）
 
 void         DocMoveCaret(int dir, bool extend, bool byWord);   // dir: -1 左/上 +1 右/下
 void         DocMoveLine(int delta, bool extend);

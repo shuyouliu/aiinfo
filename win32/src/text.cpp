@@ -435,7 +435,7 @@ void DocDeleteForward()
     DocEnsureCaretVisible();
 }
 
-static void ClipboardPut(const std::wstring& text)
+void ClipPutText(const std::wstring& text)
 {
     if (text.empty()) return;
     if (!OpenClipboard(g_hwnd)) return;
@@ -459,11 +459,50 @@ static void ClipboardPut(const std::wstring& text)
     CloseClipboard();
 }
 
+bool ClipGetText(std::wstring* out)
+{
+    if (!out) return false;
+    out->clear();
+    if (!OpenClipboard(g_hwnd)) return false;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (!h) { CloseClipboard(); return false; }
+    const wchar_t* src = (const wchar_t*)GlobalLock(h);
+    if (!src) { CloseClipboard(); return false; }
+    *out = src;
+    GlobalUnlock(h);
+    CloseClipboard();
+    return true;
+}
+
+// 单行输入框用：换行、制表符压成空格，控制字符丢掉，首尾空格不留
+std::wstring ClipFlattenText(const std::wstring& text)
+{
+    std::wstring out;
+    out.reserve(text.size());
+    bool pendingSpace = false;
+    for (wchar_t c : text)
+    {
+        if (c == L'\r' || c == L'\n' || c == L'\t')
+        {
+            if (!out.empty()) pendingSpace = true;
+            continue;
+        }
+        if (c < 32 || c == 127) continue;
+        if (pendingSpace)
+        {
+            out.push_back(L' ');
+            pendingSpace = false;
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+
 void DocCopy()
 {
     std::wstring sel = DocSelectedText();
     if (sel.empty()) return;
-    ClipboardPut(sel);
+    ClipPutText(sel);
     UiSetToast(L"已复制 " + FormatInt((long long)sel.size()) + L" 个字符");
 }
 
@@ -471,36 +510,23 @@ void DocCut()
 {
     std::wstring sel = DocSelectedText();
     if (sel.empty()) return;
-    ClipboardPut(sel);
+    ClipPutText(sel);
     DocBackspace();          // 有选区时等同删除选区
     UiSetToast(L"已剪切");
 }
 
 void DocPaste()
 {
-    if (!OpenClipboard(g_hwnd)) return;
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    if (h)
+    std::wstring text;
+    if (!ClipGetText(&text)) return;
+    std::wstring clean;
+    clean.reserve(text.size());
+    for (wchar_t c : text)
     {
-        const wchar_t* src = (const wchar_t*)GlobalLock(h);
-        if (src)
-        {
-            std::wstring text = src;
-            GlobalUnlock(h);
-            // 统一换行，去掉不可见字符
-            std::wstring clean;
-            clean.reserve(text.size());
-            for (wchar_t c : text)
-            {
-                if (c == L'\r') continue;
-                clean.push_back(c);
-            }
-            CloseClipboard();
-            DocInsert(clean);
-            return;
-        }
+        if (c == L'\r') continue;
+        clean.push_back(c);
     }
-    CloseClipboard();
+    DocInsert(clean);
 }
 
 void DocSelectAll()

@@ -475,10 +475,25 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_SYSKEYDOWN:
     {
         FloatActivity();
+        if (wParam == VK_CONTROL || wParam == VK_LCONTROL || wParam == VK_RCONTROL)
+            g_ui.ctrlDown = true;
         LRESULT r = OnKeyDown(wParam, lParam);
         if (r == 0) return 0;
         break;
     }
+
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+        if (wParam == VK_CONTROL || wParam == VK_LCONTROL || wParam == VK_RCONTROL)
+        {
+            g_ui.ctrlDown = false;
+            return 0;
+        }
+        break;
+
+    case WM_KILLFOCUS:
+        g_ui.ctrlDown = false;   // 焦点跑掉就别留着「Ctrl 还按着」
+        break;
 
     case WM_CHAR:
         OnChar(wParam);
@@ -503,7 +518,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_ACTIVATE:
         // 切到别的窗口也算离开改名框
-        if (LOWORD(wParam) == WA_INACTIVE) CommitNameEdits();
+        if (LOWORD(wParam) == WA_INACTIVE) { CommitNameEdits(); g_ui.ctrlDown = false; }
         break;
 
     case WM_TIMER:

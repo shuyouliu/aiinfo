@@ -2,6 +2,7 @@
 #include "common.h"
 #include <imm.h>
 #include <cwctype>
+#include <cstdio>
 #include <algorithm>
 
 extern void StartWindowDrag();
@@ -129,6 +130,42 @@ static void SimpleEditDelete(SimpleEdit& edit)
     if (edit.caret >= 0 && edit.caret < (int)edit.text.size())
     {
         edit.text.erase((size_t)edit.caret, 1);
+    }
+}
+
+// 单行输入框的剪贴板键：Ctrl+C / Ctrl+X / Ctrl+V。
+// 这类框没有选区，复制/剪切都按整条内容算；粘贴进来的多行文本压成一行。
+// 返回 true 表示键被处理掉了，*changed 表示文本真的变了（调用方决定要不要重跑搜索）
+static bool SimpleEditClipKey(SimpleEdit& edit, WPARAM vk, bool* changed)
+{
+    if (changed) *changed = false;
+    switch (vk)
+    {
+    case 'C':
+        if (edit.text.empty()) return true;
+        ClipPutText(edit.text);
+        UiSetToast(L"已复制");
+        return true;
+    case 'X':
+        if (edit.text.empty()) return true;
+        ClipPutText(edit.text);
+        edit.text.clear();
+        edit.caret = 0;
+        if (changed) *changed = true;
+        UiSetToast(L"已剪切");
+        return true;
+    case 'V':
+    {
+        std::wstring raw;
+        if (!ClipGetText(&raw)) return true;
+        std::wstring text = ClipFlattenText(raw);
+        if (text.empty()) return true;
+        SimpleEditInsert(edit, text);
+        if (changed) *changed = true;
+        return true;
+    }
+    default:
+        return false;
     }
 }
 
@@ -823,6 +860,76 @@ void OnLButtonDblClk(WPARAM wParam, LPARAM lParam)
     RepaintNow();
 }
 
+// 搜索框右键：复制粘贴在这儿最常用，给个菜单比让人记快捷键省事
+static void ShowSearchMenu()
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+
+    std::wstring raw;
+    bool hasClip = ClipGetText(&raw) && !ClipFlattenText(raw).empty();
+    bool hasText = !g_search.edit.text.empty();
+
+    AppendMenuW(menu, MF_STRING | (hasClip ? 0 : MF_GRAYED), 1, L"粘贴");
+    AppendMenuW(menu, MF_STRING | (hasText ? 0 : MF_GRAYED), 2, L"复制");
+    AppendMenuW(menu, MF_STRING | (hasText ? 0 : MF_GRAYED), 3, L"剪切");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (hasText ? 0 : MF_GRAYED), 4, L"清空");
+
+    // 右键也算点进搜索框
+    g_ui.focus = kFocusSearch;
+    g_search.edit.active = true;
+    if (g_search.edit.caret > (int)g_search.edit.text.size())
+        g_search.edit.caret = (int)g_search.edit.text.size();
+
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(g_hwnd);
+    UINT cmd = TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+                                pt.x, pt.y, g_hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(g_hwnd, WM_NULL, 0, 0);
+
+    switch (cmd)
+    {
+    case 1:
+    {
+        std::wstring clip;
+        if (ClipGetText(&clip))
+        {
+            std::wstring text = ClipFlattenText(clip);
+            if (!text.empty())
+            {
+                SimpleEditInsert(g_search.edit, text);
+                UiSearchRun();
+            }
+        }
+        break;
+    }
+    case 2:
+        if (hasText) { ClipPutText(g_search.edit.text); UiSetToast(L"已复制"); }
+        break;
+    case 3:
+        if (hasText)
+        {
+            ClipPutText(g_search.edit.text);
+            g_search.edit.text.clear();
+            g_search.edit.caret = 0;
+            UiSearchRun();
+            UiSetToast(L"已剪切");
+        }
+        break;
+    case 4:
+        g_search.edit.text.clear();
+        g_search.edit.caret = 0;
+        UiSearchRun();
+        break;
+    default:
+        break;
+    }
+    RepaintNow();
+}
+
 void OnRButtonUp(WPARAM, LPARAM lParam)
 {
     LayoutCompute();
@@ -855,6 +962,13 @@ void OnRButtonUp(WPARAM, LPARAM lParam)
         if (InRect(g_lay.editor, p.x, p.y) || InRect(g_lay.textArea, p.x, p.y))
         {
             ShowEditorMenu(p.x, p.y);
+            return;
+        }
+
+        // 搜索框右键：粘贴 / 复制 / 剪切 / 清空
+        if (InRect(g_lay.search, p.x, p.y))
+        {
+            ShowSearchMenu();
             return;
         }
     }
@@ -922,8 +1036,23 @@ static void MoveSimpleCaret(SimpleEdit& edit, int delta)
 
 LRESULT OnKeyDown(WPARAM wParam, LPARAM)
 {
-    bool ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool ctrl  = ((GetKeyState(VK_CONTROL) & 0x8000) != 0) || g_ui.ctrlDown;
     bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+
+// 测试钩子：设 ASANINFO_KEYLOG=<文件> 时把每个按键与焦点状态追加进去，便于自动化定位
+    {
+        wchar_t path[MAX_PATH] = {0};
+        DWORD n = GetEnvironmentVariableW(L"ASANINFO_KEYLOG", path, MAX_PATH);
+        if (n > 0)
+        {
+            wchar_t line[160];
+            wsprintfW(line, L"vk=%u focus=%d ctrl=%d acc=%d len=%d\r\n",
+                (unsigned)wParam, (int)g_ui.focus, ctrl ? 1 : 0, AccViewOn() ? 1 : 0,
+                (int)g_search.edit.text.size());
+            FILE* f = _wfopen(path, L"a, ccs=UTF-8");
+            if (f) { fputws(line, f); fclose(f); }
+        }
+    }
 
     // 全局：Ctrl+F 聚焦搜索
     if (ctrl && (wParam == 'F' || wParam == 'f'))
@@ -946,7 +1075,7 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
     // 账号页：搜索框 / 上下选行 / 回车编辑 / Delete 删掉 / 空格勾选
     if (AccViewOn())
     {
-        bool ctrlKey = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        bool ctrlKey = ctrl;
         if (AccViewKey(wParam, ctrlKey)) return 0;
         // 账号页上没有正文可编辑，剩下的键吞掉，别让隐藏的文档偷偷改
         return 0;
@@ -954,6 +1083,16 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
 
     if (g_ui.focus == kFocusSearch)
     {
+        if (ctrl)
+        {
+            bool changed = false;
+            if (SimpleEditClipKey(g_search.edit, wParam, &changed))
+            {
+                if (changed) UiSearchRun();
+                RepaintNow();
+                return 0;
+            }
+        }
         switch (wParam)
         {
         case VK_RETURN:
@@ -983,6 +1122,11 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
 
     if (g_ui.focus == kFocusName)
     {
+        if (ctrl && SimpleEditClipKey(g_nameEdit, wParam, nullptr))
+        {
+            RepaintNow();
+            return 0;
+        }
         switch (wParam)
         {
         case VK_RETURN:
@@ -1018,6 +1162,11 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
 
     if (g_ui.focus == kFocusPageName)
     {
+        if (ctrl && SimpleEditClipKey(g_pageEdit, wParam, nullptr))
+        {
+            RepaintNow();
+            return 0;
+        }
         switch (wParam)
         {
         case VK_RETURN:
@@ -1056,6 +1205,11 @@ LRESULT OnKeyDown(WPARAM wParam, LPARAM)
 
     if (g_ui.focus == kFocusQuickName)
     {
+        if (ctrl && SimpleEditClipKey(g_quickEdit, wParam, nullptr))
+        {
+            RepaintNow();
+            return 0;
+        }
         switch (wParam)
         {
         case VK_RETURN:
@@ -1129,6 +1283,9 @@ void OnChar(WPARAM wParam)
 {
     wchar_t ch = (wchar_t)wParam;
     if (ch < 0x20 && ch != L'\n') return;
+    // Ctrl 按着的时候不该有字符进来：真键盘不会发，个别输入法/注入会多发一条，
+    // 不挡住的话 Ctrl+V 后面会跟一个 v 字
+    if (g_ui.ctrlDown) return;
 
     if (g_ui.focus == kFocusSearch)
     {

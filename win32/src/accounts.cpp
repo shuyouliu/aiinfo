@@ -2354,6 +2354,30 @@ bool AccViewKey(WPARAM vk, bool ctrl)
 
     if (g_ui.focus == kFocusAccSearch)
     {
+        // 剪贴板：这个框也没有选区，Ctrl+C/X 按整条内容算
+        if (ctrl && (vk == 'C' || vk == 'X'))
+        {
+            if (!g_accSearchEdit.text.empty())
+            {
+                ClipPutText(g_accSearchEdit.text);
+                if (vk == 'X')
+                {
+                    g_accSearchEdit.text.clear();
+                    g_accSearchEdit.caret = 0;
+                    g_accFilter.clear();
+                    AccViewRefresh();
+                }
+                UiSetToast(vk == 'X' ? L"已剪切" : L"已复制");
+            }
+            RepaintNow();
+            return true;
+        }
+        if (ctrl && vk == 'V')
+        {
+            std::wstring raw;
+            if (ClipGetText(&raw)) AccViewText(ClipFlattenText(raw));
+            return true;
+        }
         if (vk == VK_ESCAPE)
         {
             if (!g_accFilter.empty())
