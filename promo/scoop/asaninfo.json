@@ -1,0 +1,37 @@
+{
+    "version": "3.1.0",
+    "description": "A 482 KB native Win32 floating note panel for project URLs, accounts and launch flags. No Electron, no .NET.",
+    "homepage": "https://github.com/shuyouliu/aiinfo",
+    "license": "Apache-2.0",
+    "notes": [
+        "All data (projects, notes, revision history, account ledger) is stored in a 'data' folder next to the executable; it is persisted across updates.",
+        "Press F10 to capture a screenshot of the whole desktop.",
+        "SmartScreen may warn about an unknown publisher on first run - there is no code-signing certificate."
+    ],
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/shuyouliu/aiinfo/releases/download/v3.1.0/AsanInfo-v3.1.0-win64.zip",
+            "hash": "23812a73cfc7f4a4df1db06e3a05b4e065832201a9066ff8b07e2a2901d96a54"
+        }
+    },
+    "extract_dir": "AsanInfo-v3.1.0-win64",
+    "bin": "AsanInfo.exe",
+    "shortcuts": [
+        [
+            "AsanInfo.exe",
+            "AsanInfo"
+        ]
+    ],
+    "persist": "data",
+    "checkver": {
+        "github": "https://github.com/shuyouliu/aiinfo"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/shuyouliu/aiinfo/releases/download/v$version/AsanInfo-v$version-win64.zip"
+            }
+        },
+        "extract_dir": "AsanInfo-v$version-win64"
+    }
+}
