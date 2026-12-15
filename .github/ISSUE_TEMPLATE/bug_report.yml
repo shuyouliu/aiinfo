@@ -1,0 +1,54 @@
+name: 问题反馈
+description: 报一个 bug 或者哪里显示不对
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。带上版本号和复现步骤，我一次就能定位。
+
+        版本号看 exe 的右键「属性 → 详细信息」，或者程序里 `☰` 菜单。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      placeholder: 3.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Windows 版本
+      placeholder: Windows 11 23H2 / Windows 10 22H2
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 发生了什么，和你预期差在哪
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 …
+        2. 点击 …
+        3. 看到 …
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或额外说明
+      description: 截图直接拖进来。涉及账号密码的请先打码
+    validations:
+      required: false

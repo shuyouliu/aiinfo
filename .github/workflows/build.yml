@@ -1,0 +1,52 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows (MinGW-w64 UCRT64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 / MinGW-w64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Put g++ and windres on PATH
+        shell: pwsh
+        run: 'echo "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8'
+
+      - name: Compiler version
+        shell: pwsh
+        run: |
+          g++ --version
+          windres --version
+
+      - name: Build
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File .\win32\build.ps1
+
+      - name: Check binary
+        shell: pwsh
+        run: |
+          $f = Get-Item .\win32\bin\AsanInfo.exe
+          "built: $($f.Length) bytes"
+          if ($f.Length -lt 200KB) { throw "binary looks truncated: $($f.Length) bytes" }
+          if ($f.Length -gt 900KB) { throw "binary unexpectedly large: $($f.Length) bytes" }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AsanInfo-win64
+          path: win32/bin/AsanInfo.exe
+          if-no-files-found: error

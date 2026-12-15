@@ -1,0 +1,34 @@
+name: 功能建议
+description: 想要一个现在没有的功能，或者觉得某处可以更好
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这个项目只打算做一件事：让项目信息在桌面上一眼可见，不打断手上的活。
+        所以更愿意聊「这个小目标还能怎么做得更好」，而不是往里塞新的大模块。
+        不过这只是个原则，具体提出来再聊。
+
+  - type: textarea
+    id: need
+    attributes:
+      label: 你想解决什么问题
+      description: 先说场景再说功能。场景比功能有说服力
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你设想的做法
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: 当前版本
+      placeholder: 3.1.0
+    validations:
+      required: false
