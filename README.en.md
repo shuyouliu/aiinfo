@@ -159,6 +159,37 @@ powershell -ExecutionPolicy Bypass -File .\win32\build.ps1
 - Data defaults to `data\` next to the exe; `☰ → Data directory → Change…` moves projects and history together
 - Running from a read-only location (e.g. `Program Files`) falls back to `%APPDATA%\AsanInfo\`
 
+## FAQ
+
+**Why not Electron or Tauri?**
+
+There is nothing to render here but text, a few rectangles and a few lines. Electron ships a full
+Chromium plus Node; Tauri is much lighter but still needs WebView2 on the target machine. I wanted
+"copy the exe anywhere and double-click", so it is plain Win32 + Direct2D — both ship with Windows.
+The flip side: if you need rich text, images or tables, this is the wrong approach, use a WebView.
+
+**Is there a macOS or Linux build?**
+
+No. The UI talks to Win32 messages, Direct2D and the IME directly; another platform means a rewrite.
+If you need cross-platform from day one, pick Flutter or Tauri instead.
+
+**Passwords are stored in plain text in `projects.json`. Is that safe?**
+
+No — please don't store anything important. This is a personal ledger with no encryption: passwords sit
+in cleartext in the data folder, and the "execute" feature passes them to a child process on the command
+line, where other processes running as the same user can see them.
+
+**Why no cloud sync?**
+
+Deliberately none. Data is a `data\` folder; copying it is the migration. No accounts, no server,
+no sync conflicts. If you want multi-machine sync, put the folder in your own cloud drive or a Git repo.
+
+**"Unknown publisher" warning — is this malware?**
+
+No. There is no code-signing certificate (they cost a few hundred dollars a year, which doesn't make
+sense for a free tool). Choose "More info → Run anyway". All sources are in the repo and you can build
+it yourself; GitHub Actions rebuilds it on Windows on every push.
+
 ## License
 
 [Apache-2.0](LICENSE)
