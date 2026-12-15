@@ -6,6 +6,7 @@
 |---|---|---|---|---|
 | 掘金 | 已发布 | https://juejin.cn/post/7719161776451469312 | 2026-12-15 | 06-juejin.md，分类「客户端」，标签 C++ / Windows，已配封面 |
 | HelloGitHub | 已提交自荐 | https://github.com/521xueweihan/HelloGitHub/issues/4987 | 2026-12-15 | issue 模板提交，已自动 assign 给维护者，等月刊筛选 |
+| 知乎 | 已发布 | https://zhuanlan.zhihu.com/p/2116231659972580491 | 2026-12-15 | 专栏文章，开场改口语版，话题 C++；markdown 转 HTML 粘贴，表格和代码块都保住 |
 | 小众软件 | 未发 | — | — | 01-appinn.md，投稿需注册 |
 | 吾爱破解 | 未发 | — | — | 02-52pojie.md，注册门槛高 |
 | V2EX | 未发 | — | — | 03-v2ex.md，Cloudflare 人工验证会拦自动化，需在真实浏览器里发 |
@@ -13,7 +14,7 @@
 | 知乎 | 未发 | — | — | 07-zhihu.md |
 | 酷安 / 少数派 | 未发 | — | — | 08-coolapk.md |
 | Reddit / Product Hunt | 未发 | — | — | 09-reddit-ph.md |
-| Scoop Extras | 未提 PR | — | — | manifest 见 scoop/asaninfo.json；Extras 偏知名应用，star 量不足时容易被拒 |
+| Scoop Extras | 暂缓 | — | — | **硬门槛：100 stars / 50 forks**（见其 package-request 模板）。fork 已建好，分支 `shuyouliu-patch-1` 里已提交 manifest，等 star 够了直接按 `<app-name>: Add version <version>` 标题提 PR，并在 PR 里评论 `/verify` |
 
 ## 掘金这篇是怎么发出去的（可复用）
 
