@@ -2,6 +2,8 @@
 
 [中文](README.md) | **English**
 
+[![build](https://github.com/shuyouliu/aiinfo/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/shuyouliu/aiinfo/actions/workflows/build.yml)
+
 ![cover](screenshots/cover.png)
 
 > A always-on-top floating note panel for your projects: URLs, credentials, deploy paths and JVM flags,

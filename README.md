@@ -2,6 +2,8 @@
 
 **中文** | [English](README.en.md)
 
+[![build](https://github.com/shuyouliu/aiinfo/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/shuyouliu/aiinfo/actions/workflows/build.yml)
+
 ![封面](screenshots/cover.png)
 
 > 把一堆项目的地址、账号、路径、启动参数贴在桌面上的悬浮便签。
