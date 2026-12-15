@@ -49,6 +49,8 @@
 - **掘金沸点**：`/pin/editor` 是空路由（只在 App 里可用），`/pins` 页的「发沸点」点开也没有编辑器
 - **V2EX**：Cloudflare 人机验证把自动化拦在门外，页面停在「正在进行安全验证」
 - **掘金/知乎/CSDN 的第三方登录**：掘金已经关掉 GitHub OAuth，只剩手机验证码、密码、APP 扫码
+- **dev.to**：只支持 OAuth（Apple / Facebook / GitHub / Google / X），GitHub 授权页提交后会原地退回，
+  账号未启用 2FA 时 GitHub 不再放行 OAuth；要开 dev.to 得先给 GitHub 账号开 2FA
 
 ## 待观察
 
