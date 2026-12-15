@@ -33,6 +33,8 @@ JVM 参数、找上次记的数据库账号，不用开浏览器也不用翻文�
 单独写过一篇，给同样想手写 Win32 界面的人：
 
 - 掘金：[482 KB 的桌面便签：1 万行 C++ 手写 Win32 UI，我把 Electron 记事本换掉了](https://juejin.cn/post/7719161776451469312)
+- 知乎：[494 KB 的 Windows 便签：1 万行 C++ 手写 UI 的几个坑](https://zhuanlan.zhihu.com/p/2116231659972580491)
+- CSDN：[494 KB 的 Windows 便签：1 万行 C++ 手写 UI 的几个坑](https://blog.csdn.net/u010465515/article/details/172503422)
 
 ## 目录
 

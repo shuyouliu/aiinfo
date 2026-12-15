@@ -7,6 +7,7 @@
 | 掘金 | 已发布 | https://juejin.cn/post/7719161776451469312 | 2026-12-15 | 06-juejin.md，分类「客户端」，标签 C++ / Windows，已配封面 |
 | HelloGitHub | 已提交自荐 | https://github.com/521xueweihan/HelloGitHub/issues/4987 | 2026-12-15 | issue 模板提交，已自动 assign 给维护者，等月刊筛选 |
 | 知乎 | 已发布 | https://zhuanlan.zhihu.com/p/2116231659972580491 | 2026-12-15 | 专栏文章，开场改口语版，话题 C++；markdown 转 HTML 粘贴，表格和代码块都保住 |
+| CSDN | 已发布（审核中） | https://blog.csdn.net/u010465515/article/details/172503422 | 2026-12-15 | 同一篇技术长文，md 编辑器直接贴源码；标签 windows / C++ / ui，原创、全部可见 |
 | 小众软件 | 未发 | — | — | 01-appinn.md，投稿需注册 |
 | 吾爱破解 | 未发 | — | — | 02-52pojie.md，注册门槛高 |
 | V2EX | 未发 | — | — | 03-v2ex.md，Cloudflare 人工验证会拦自动化，需在真实浏览器里发 |
@@ -26,9 +27,25 @@
 6. 封面：页面上有两个隐藏 `input[type=file]`，第一个才是封面，直接喂 `screenshots/cover.png`
 7. 点「确定并发布」，成功后会跳到 `/published`
 
+## CSDN 这篇是怎么发出去的（可复用）
+
+1. 编辑器用 `https://editor.csdn.net/md/`，**不要用** `mp.csdn.net/mp_blog/creation/editor`（那个页面在这里渲染成空白）
+2. 登录页支持微信扫码；未登录时访问 md 编辑器会被重定向到 `passport.csdn.net`
+3. 正文：编辑器是 cledit（`PRE.editor__inner` + `DIV.cledit-section`），往第一个 `.cledit-section` 派发
+   `ClipboardEvent('paste')`（`text/plain` 直接给 markdown 源码）即可，一次成型
+4. 标题不是 contenteditable，是 `input.article-bar__title`（默认值「【无标题】」），点一下拿到焦点后
+   用原生 setter 写值
+5. 发布弹窗里有 **两处** 都叫「发布文章」：顶部那个只是打开弹窗，真正提交的是弹窗内的
+   `button.btn-publish`。只点前者会一直停在弹窗里，表现为「点了没反应」
+6. 文章标签是必填（红星），弹窗里点「添加文章标签」会展开搜索框（placeholder 含
+   `Enter键入可添加自定义标签`），推荐词云里的词点一下也会被加进去
+7. 成功后 URL 变成 `mp.csdn.net/mp_blog/creation/success/<articleId>`，页面提示「发布成功！正在审核中」；
+   公开地址是 `blog.csdn.net/u010465515/article/details/<articleId>`
+
 ## 试过但走不通的
 
-- **CSDN**：`mp.csdn.net/mp_blog/creation/editor` 在这个内置浏览器里渲染失败，只剩 logo 和「反馈」按钮，编辑器不加载
+- **CSDN 创作中心**：`mp.csdn.net/mp_blog/creation/editor` 在这个内置浏览器里渲染失败，只剩 logo 和
+  「反馈」按钮；但 `editor.csdn.net/md/` 是好的，登录后可以正常写
 - **掘金沸点**：`/pin/editor` 是空路由（只在 App 里可用），`/pins` 页的「发沸点」点开也没有编辑器
 - **V2EX**：Cloudflare 人机验证把自动化拦在门外，页面停在「正在进行安全验证」
 - **掘金/知乎/CSDN 的第三方登录**：掘金已经关掉 GitHub OAuth，只剩手机验证码、密码、APP 扫码
@@ -36,4 +53,7 @@
 ## 待观察
 
 - 24~48 小时看阅读量、收藏、评论；有人质疑数据就让他跑 `build.ps1`
-- 文章页：https://juejin.cn/post/7719161776451469312
+- 三个平台的同一篇长文：
+  - https://juejin.cn/post/7719161776451469312
+  - https://zhuanlan.zhihu.com/p/2116231659972580491
+  - https://blog.csdn.net/u010465515/article/details/172503422
