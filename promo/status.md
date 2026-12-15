@@ -5,6 +5,7 @@
 | 渠道 | 状态 | 链接 | 日期 | 备注 |
 |---|---|---|---|---|
 | 掘金 | 已发布 | https://juejin.cn/post/7719161776451469312 | 2026-12-15 | 06-juejin.md，分类「客户端」，标签 C++ / Windows，已配封面 |
+| HelloGitHub | 已提交自荐 | https://github.com/521xueweihan/HelloGitHub/issues/4987 | 2026-12-15 | issue 模板提交，已自动 assign 给维护者，等月刊筛选 |
 | 小众软件 | 未发 | — | — | 01-appinn.md，投稿需注册 |
 | 吾爱破解 | 未发 | — | — | 02-52pojie.md，注册门槛高 |
 | V2EX | 未发 | — | — | 03-v2ex.md，Cloudflare 人工验证会拦自动化，需在真实浏览器里发 |
@@ -23,6 +24,13 @@
 5. 分类选「客户端」；标签在 `.byte-select__input` 里输入关键词，再点 `[class*=option]` 里匹配的项
 6. 封面：页面上有两个隐藏 `input[type=file]`，第一个才是封面，直接喂 `screenshots/cover.png`
 7. 点「确定并发布」，成功后会跳到 `/published`
+
+## 试过但走不通的
+
+- **CSDN**：`mp.csdn.net/mp_blog/creation/editor` 在这个内置浏览器里渲染失败，只剩 logo 和「反馈」按钮，编辑器不加载
+- **掘金沸点**：`/pin/editor` 是空路由（只在 App 里可用），`/pins` 页的「发沸点」点开也没有编辑器
+- **V2EX**：Cloudflare 人机验证把自动化拦在门外，页面停在「正在进行安全验证」
+- **掘金/知乎/CSDN 的第三方登录**：掘金已经关掉 GitHub OAuth，只剩手机验证码、密码、APP 扫码
 
 ## 待观察
 
