@@ -2,8 +2,6 @@
 
 **中文** | [English](README.en.md)
 
-[![build](https://github.com/shuyouliu/aiinfo/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/shuyouliu/aiinfo/actions/workflows/build.yml)
-
 ![封面](screenshots/cover.png)
 
 > 把一堆项目的地址、账号、路径、启动参数贴在桌面上的悬浮便签。
@@ -174,6 +172,8 @@ JVM 参数、找上次记的数据库账号，不用开浏览器也不用翻文�
 | 依赖 | 只要 Windows 10/11 自带的组件，没有 VC++ 运行库、没有 .NET、没有 WebView |
 
 ## 编译
+
+[![build](https://github.com/shuyouliu/aiinfo/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/shuyouliu/aiinfo/actions/workflows/build.yml)
 
 只需要 MinGW-w64（g++ 16 及以上，UCRT 版）：
 
