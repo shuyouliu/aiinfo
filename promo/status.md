@@ -21,6 +21,7 @@
 | Hacker News | 不可用 | — | — | 账号已注册（`shuyouliu`），但 **Show HN 被平台临时限制**：提交会跳到 `news.ycombinator.com/showlim`，页面上写「We're temporarily restricting Show HNs because of a massive influx」 |
 | dev.to | 不可用 | — | — | 只支持 OAuth，GitHub 账号未开 2FA 时授权原地退回（用户反馈 2FA 开不了） |
 | CSDN ③ | 草稿已存，明日发 | https://editor.csdn.net/md?articleId=172562853 | 2026-12-16 | 用户视角文（12-csdn-workflow.md），**卡在每日发文额度**，见下节 |
+| 知乎 ② | 草稿已存，发布卡住 | https://zhuanlan.zhihu.com/p/2116553126316610964/edit | 2026-12-16 | 同一篇用户视角文，正文（2281 字）、标题、话题「效率工具」都已就位，点发布后按钮停在「发布中...」不返回，等 2 分钟无结果。**待手动点一次确认** |
 
 ## 转化率诊断（2026-12-16）
 
@@ -54,6 +55,12 @@
 - `bu.type()` 只接受快照里的 `nXX` ref，不能直接传文本坐标准位；要给 input 赋值用
   `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set` + `dispatchEvent(new Event('input'))`
 - `bu.click_ref` 不存在，正确方法是 `bu.click("n30")`
+- **知乎编辑器的坑**：`Ctrl+A` 在 `.public-DraftEditor-content` 上不生效（`focus()` 不够，必须真实点击进去），
+  误以为选中再粘贴会把正文**贴成两份**；一旦贴重，最省事的做法是**丢掉草稿重开 `/write`**，别在原地修
+- **知乎发布按钮 disabled 的判断顺序**：先看底部「字数」是否为 0（为 0 说明 Draft.js state 没同步），
+  再看「文章话题」是否为空。**字数统计和按钮状态要刷新页面才会更新**，粘贴完直接刷新一次再点发布
+- 知乎正文粘贴要用 `text/html`（`text/plain` 的 markdown 不会解析），转换脚本：`python promo/md2html.py <src.md> <dst.html>`；
+  转换前记得把首行 `# 标题` 去掉，否则知乎正文会多出一个和标题重复的 H1
 
 ## winget 这次踩的坑（重要）
 

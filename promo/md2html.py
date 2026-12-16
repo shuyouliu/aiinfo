@@ -1,8 +1,12 @@
 import re
 import html
+import sys
 
-SRC = r"D:\mywork\aiinfo\promo\zhihu-body.md"
-DST = r"D:\mywork\aiinfo\promo\zhihu-body.html"
+if len(sys.argv) >= 3:
+    SRC, DST = sys.argv[1], sys.argv[2]
+else:
+    SRC = r"D:\mywork\aiinfo\promo\zhihu-body.md"
+    DST = r"D:\mywork\aiinfo\promo\zhihu-body.html"
 
 
 def inline(s):
