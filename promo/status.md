@@ -20,6 +20,40 @@
 | winget-pkgs | 已提 PR，等 CLA | https://github.com/microsoft/winget-pkgs/pull/507796 | 2026-12-16 | **唯一不要求 star 的官方渠道**。singleton manifest + `ManifestVersion: 1.28.0`，manifest 校验已通过，只剩 CLA。签完就能进 `winget install --id shuyouliu.AsanInfo` |
 | Hacker News | 不可用 | — | — | 账号已注册（`shuyouliu`），但 **Show HN 被平台临时限制**：提交会跳到 `news.ycombinator.com/showlim`，页面上写「We're temporarily restricting Show HNs because of a massive influx」 |
 | dev.to | 不可用 | — | — | 只支持 OAuth，GitHub 账号未开 2FA 时授权原地退回（用户反馈 2FA 开不了） |
+| CSDN ③ | 草稿已存，明日发 | https://editor.csdn.net/md?articleId=172562853 | 2026-12-16 | 用户视角文（12-csdn-workflow.md），**卡在每日发文额度**，见下节 |
+
+## 转化率诊断（2026-12-16）
+
+**现象**：CSDN ① 82 阅读、掘金 11 阅读、知乎 2 赞，但 GitHub / Gitee 都是 0 star。
+
+**结论：不是仓库没美化好，是阅读量基数和受众错配。**
+
+1. 82 阅读按 1~3% 的正常转化，期望值本就是 0~2 个 star，样本太小，判断不出外观问题
+2. 已发的三篇是**技术猎奇向**（「1 万行 C++ 手写 Win32 UI」「Electron 120 MB vs 纯 Win32 494 KB」），
+   读者是来看怎么手写 UI 的 C++ / 客户端开发者。他们看完点赞就走，**手头不需要一个 Windows 便签工具**，
+   自然不会 star。技术长文带的是声望，不是用户
+3. README 首屏其实已经到位：封面、一句话定位、demo.gif、下载直达、FAQ、体积表都在，
+   所以「美化」不是当前瓶颈
+4. 要带下载，得写**用户视角**：「管多个项目的人怎么找地址和账号」，读者才可能下载
+
+## CSDN 发文额度（重要，别再踩）
+
+- **免费账号每天只能发 2 篇**。超出点发布不会报字段错误，而是弹「今日发文已达上限」的会员引导框，
+  页面停在原地，URL 不跳转——很容易误判成「按钮点不动」或「标签没选对」
+- 草稿会自动保存，第二天打开 `editor.csdn.net/md?articleId=<id>` 直接点发布即可
+- **自定义标签要博客等级 ≥ 3**，否则红字提示「博客等级不满足三级，无法创建自定义标签」，
+  只能从右侧推荐词里点选
+- 标签弹窗结构：左列「推荐」是分类，点分类只刷新右侧子标签，**必须再点右侧一个子标签才算选中**；
+  选中的标签会出现在「添加文章标签」按钮左侧（带 ×）
+
+## 浏览器操作的坐标教训
+
+- `computer_use_tool` 的 `click_xy` 是 **0~1000 相对坐标**，不是像素。
+  像素坐标要换算：`x_rel = px / viewport_width * 1000`
+- 换算错会表现为「点了完全没反应」，很容易误判成页面元素不可点、或 Vue 拦截了事件
+- `bu.type()` 只接受快照里的 `nXX` ref，不能直接传文本坐标准位；要给 input 赋值用
+  `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set` + `dispatchEvent(new Event('input'))`
+- `bu.click_ref` 不存在，正确方法是 `bu.click("n30")`
 
 ## winget 这次踩的坑（重要）
 
