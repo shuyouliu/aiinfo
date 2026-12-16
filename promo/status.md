@@ -17,6 +17,24 @@
 | 酷安 / 少数派 | 未发 | — | — | 08-coolapk.md |
 | Reddit / Product Hunt | 未发 | — | — | 09-reddit-ph.md |
 | Scoop Extras | 暂缓 | — | — | **硬门槛：100 stars / 50 forks**（见其 package-request 模板）。fork 已建好，分支 `shuyouliu-patch-1` 里已提交 manifest，等 star 够了直接按 `<app-name>: Add version <version>` 标题提 PR，并在 PR 里评论 `/verify` |
+| winget-pkgs | 已提 PR，等 CLA | https://github.com/microsoft/winget-pkgs/pull/507796 | 2026-12-16 | **唯一不要求 star 的官方渠道**。singleton manifest + `ManifestVersion: 1.28.0`，manifest 校验已通过，只剩 CLA。签完就能进 `winget install --id shuyouliu.AsanInfo` |
+| Hacker News | 不可用 | — | — | 账号已注册（`shuyouliu`），但 **Show HN 被平台临时限制**：提交会跳到 `news.ycombinator.com/showlim`，页面上写「We're temporarily restricting Show HNs because of a massive influx」 |
+| dev.to | 不可用 | — | — | 只支持 OAuth，GitHub 账号未开 2FA 时授权原地退回（用户反馈 2FA 开不了） |
+
+## winget 这次踩的坑（重要）
+
+1. **ManifestVersion 必须是 1.28.0**。写成 1.9.0 会得到
+   `PullRequest-Error: The pull request contains more than one manifest` —— 报错信息完全误导，
+   真实原因就是 schema 版本太老，bot 解析多文件结构出错
+2. **用 singleton 单文件**最省事：所有字段放一个 `Publisher.App.yaml`，`ManifestType: singleton`
+3. winget-pkgs 仓库太大（百万级文件），GitHub 网页的 **edit / delete 页直接 500**，
+   但 **new（新建文件）页是好的** —— 改内容只能靠「新分支 + 新建」，改不动旧文件
+4. `git clone --filter=blob:none` 试图绕过，tree 对象仍然巨大，几分钟拉不完，放弃
+5. `winget validate --manifest <目录>` 本地能完整校验，提 PR 前先跑这个
+6. 建 PR 时表单有时不渲染/按钮点不动，但**提交其实已经成功**，去
+   `pulls?q=is%3Apr+author%3A<user>` 里确认，别重复提交
+7. CLA 通过 PR 里回复 `@microsoft-github-policy-service agree` 完成，签完 bot 会自动去掉
+   `Needs-CLA` 标签并重跑检查
 
 ## 掘金这篇是怎么发出去的（可复用）
 
