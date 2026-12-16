@@ -1,13 +1,14 @@
 # 发布记录
 
-最后更新：2026-12-15
+最后更新：2026-12-16
 
 | 渠道 | 状态 | 链接 | 日期 | 备注 |
 |---|---|---|---|---|
 | 掘金 | 已发布 | https://juejin.cn/post/7719161776451469312 | 2026-12-15 | 06-juejin.md，分类「客户端」，标签 C++ / Windows，已配封面 |
 | HelloGitHub | 已提交自荐 | https://github.com/521xueweihan/HelloGitHub/issues/4987 | 2026-12-15 | issue 模板提交，已自动 assign 给维护者，等月刊筛选 |
 | 知乎 | 已发布 | https://zhuanlan.zhihu.com/p/2116231659972580491 | 2026-12-15 | 专栏文章，开场改口语版，话题 C++；markdown 转 HTML 粘贴，表格和代码块都保住 |
-| CSDN | 已发布（审核中） | https://blog.csdn.net/u010465515/article/details/172503422 | 2026-12-15 | 同一篇技术长文，md 编辑器直接贴源码；标签 windows / C++ / ui，原创、全部可见 |
+| CSDN ① | 已发布 | https://blog.csdn.net/u010465515/article/details/172503422 | 2026-12-15 | 同一篇技术长文，md 编辑器直接贴源码；标签 windows / C++ / ui，原创、全部可见。**次日 82 阅读** |
+| CSDN ② | 已发布（审核中） | https://blog.csdn.net/u010465515/article/details/172538803 | 2026-12-16 | 换角度写的体积对比文（Electron / Tauri / .NET / Win32），标签由 CSDN 自动配成 electron / javascript / 前端 |
 | 小众软件 | 未发 | — | — | 01-appinn.md，投稿需注册 |
 | 吾爱破解 | 未发 | — | — | 02-52pojie.md，注册门槛高 |
 | V2EX | 未发 | — | — | 03-v2ex.md，Cloudflare 人工验证会拦自动化，需在真实浏览器里发 |
@@ -52,10 +53,21 @@
 - **dev.to**：只支持 OAuth（Apple / Facebook / GitHub / Google / X），GitHub 授权页提交后会原地退回，
   账号未启用 2FA 时 GitHub 不再放行 OAuth；要开 dev.to 得先给 GitHub 账号开 2FA
 
+## 24 小时数据（2026-12-16 上午）
+
+| 渠道 | 数据 | 判断 |
+|---|---|---|
+| CSDN ① | 82 阅读 | 唯一跑起来的。CSDN 的推荐流 + 百度收录对新号也开放，次日还在涨 |
+| 掘金 | 11 阅读 | 新号冷启动，没有推荐位就基本没有曝光；要靠点赞/评论把文章顶起来 |
+| 知乎 | 2 赞 | 阅读数没在正文显示；新号无粉丝，专栏文章主要吃话题页长尾 |
+
+**结论**：现阶段主力投 CSDN。同样的内容 CSDN 一天 82，掘金 11，差 7 倍以上。知乎留着等有人搜到再说，不值得主动加投。
+
 ## 待观察
 
-- 24~48 小时看阅读量、收藏、评论；有人质疑数据就让他跑 `build.ps1`
-- 三个平台的同一篇长文：
+- 每篇发完 24~48 小时回填一次阅读量；有人质疑数据就让他跑 `build.ps1`
+- 四个平台的同一篇长文：
   - https://juejin.cn/post/7719161776451469312
   - https://zhuanlan.zhihu.com/p/2116231659972580491
   - https://blog.csdn.net/u010465515/article/details/172503422
+  - https://blog.csdn.net/u010465515/article/details/172538803

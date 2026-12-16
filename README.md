@@ -36,6 +36,9 @@ JVM 参数、找上次记的数据库账号，不用开浏览器也不用翻文�
 - 知乎：[494 KB 的 Windows 便签：1 万行 C++ 手写 UI 的几个坑](https://zhuanlan.zhihu.com/p/2116231659972580491)
 - CSDN：[494 KB 的 Windows 便签：1 万行 C++ 手写 UI 的几个坑](https://blog.csdn.net/u010465515/article/details/172503422)
 
+还有一篇专门讲体积对比的（Electron / Tauri / .NET / 纯 Win32，附编译选项逐条解释和适用边界）：
+[同一个小工具，Electron 120 MB、Tauri 8 MB、纯 Win32 494 KB，差在哪](https://blog.csdn.net/u010465515/article/details/172538803)
+
 ## 目录
 
 - [下载](#下载) · [为什么写这个](#为什么写这个) · [技术长文](#技术长文)
