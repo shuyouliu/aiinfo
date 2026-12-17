@@ -21,8 +21,12 @@
 | Hacker News | 不可用 | — | — | 账号已注册（`shuyouliu`），但 **Show HN 被平台临时限制**：提交会跳到 `news.ycombinator.com/showlim`，页面上写「We're temporarily restricting Show HNs because of a massive influx」 |
 | dev.to | 不可用 | — | — | 只支持 OAuth，GitHub 账号未开 2FA 时授权原地退回（用户反馈 2FA 开不了） |
 | CSDN ③ | 已发布（审核中） | https://blog.csdn.net/u010465515/article/details/172562853 | 2026-12-17 | 用户视角文（12-csdn-workflow.md），12-17 点发布直接过，说明额度按自然日恢复 |
-| 知乎 ② | 草稿未发 | https://zhuanlan.zhihu.com/p/2116553126316610964/edit | 2026-12-16 | 同一篇用户视角文（AsanInfo），正文 2281 字已就位。12-17 实测知乎发布本身没问题（同一编辑器新发 ledger 文一次成功），这篇只是当时卡住，可重试 |
+| 知乎 ② | 已发布 | https://zhuanlan.zhihu.com/p/2116553126316610964 | 2026-12-16 | 用户视角文（AsanInfo），**12-16 点发布时界面卡在「发布中...」，实际已成功**，12-17 复查已在线，草稿页显示「更新」而非「发布」即已上线 |
 | CSDN ④ · asanshell | 草稿已存，明日发 | https://editor.csdn.net/md?articleId=172624825 | 2026-12-17 | 《Xshell 到期了，我用 C++ 写了个 0.8 MB 的开源终端》（13-csdn-asanshell.md），正文 3210 字已写入，**当日额度已满**，次日直接点发布 |
+| 掘金 ② · asanshell | 已发布 | 链接待补（掘金搜索索引延迟） | 2026-12-17 | 同一篇 asanshell 文，分类「客户端」，标签 C++。编辑器是 bytemd + CodeMirror 5，需用 `execCommand('insertText')` 写入 |
+| 知乎回答 ① · asanshell | 已发布 | https://www.zhihu.com/question/437940600/answer/2116911668659857213 | 2026-12-17 | 答「有没有什么好用么开源ssh客户端？」——**10.2 万浏览**，问题下原有 24 个回答。这是目前 ROI 最高的一条：问题本身有长期搜索流量，回答里坦白列了四项没做完的功能，避免广告腔 |
+| 知乎回答 ③ · AsanInfo | 已发布 | https://www.zhihu.com/question/531482505/answer/2116913896141473310 | 2026-12-17 | 答「有没有可以嵌到桌面上的便签，无广告，没弹窗，最好还是透明的？」——**12.9 万浏览**。这个问题描述几乎是 AsanInfo 的需求书，按「嵌桌面/无广告/没弹窗/透明」四条逐条对，转化意图最强 |
+| 知乎回答 ② · 阿三记账本 | 已发布 | https://www.zhihu.com/question/327830513/answer/2116912452583546890 | 2026-12-17 | 答「有没有免费的进销存软件？」——**3.7 万浏览**，43 个回答。回答里专门写了「它不做什么」一节，明确说没有库存/多仓库/多用户，劝退错位用户，避免被踩 |
 | 知乎 ③ · 阿三记账本 | 已发布 | https://zhuanlan.zhihu.com/p/2116908252621557988 | 2026-12-17 | 《手机开一张销售单，直接打到针式打印机上》（14-ledger-bill-print.md），第 4 篇创作。主打开单 + 241×140 针式套打 + 模板驱动版式 |
 
 ## 转化率诊断（2026-12-16）
@@ -73,6 +77,25 @@
 - **CSDN 新编辑器的正文容器是 `.editor__inner`（contenteditable），不是 CodeMirror**。
   `bu.type(css('.editor__inner'), 全文)` 能一次写入 3200 字，但**是追加不是替换**，
   写之前必须先 `bu.hotkey('ctrl','a')` + `bu.press_key('Delete')`，且删除后 `innerText.length` 是 1 不是 0
+- **知乎回答编辑器最稳的写入方式是逐行 `execCommand('insertText')` + `insertParagraph`**（2026-12-17 实测）。
+  整篇一次性 `insertText` 时，多行文本**只有最后一行留在编辑器里**（其余被 Draft 吃掉），
+  表现为「字数对但内容只剩一句」。正确写法：
+  ```js
+  const lines = [...];                       // 按 \n 拆好、去掉空行
+  el.focus();
+  for (let i = 0; i < lines.length; i++) {
+    document.execCommand('insertText', false, lines[i]);
+    if (i < lines.length - 1) document.execCommand('insertParagraph', false, null);
+  }
+  ```
+- **`dispatchEvent(new ClipboardEvent('paste'))` 在知乎回答编辑器上会插入 3~4 份**（text/html 与 text/plain 各被处理一遍）。
+  一旦发现「先说一句」出现 3 次，`execCommand('delete')` 连做 3~4 次直到 `innerText.length === 0`，
+  再重新逐行写入。**判断是否重复就看某个独特短句的出现次数**，别只看总字数
+- **「发布回答」按钮 disabled 时**：先确认 `innerText.length` 非 0，再确认 DevTools 里 `button.disabled === false`。
+  如果长度正常但按钮仍灰，说明 Draft state 没同步——整篇重写（清空后逐行 insertText），
+  按空格/退格只能骗过小改动，对整篇无效
+- 问题和文章页看到「编辑回答 / 更新」按钮，说明**我的内容已存在**（草稿或已发布），
+  不等于已发布；用 `document.body.innerText.indexOf('<产品名>')` 在问题页正文里找，找不到就是没上
 
 ## winget 这次踩的坑（重要）
 
