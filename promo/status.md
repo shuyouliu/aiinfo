@@ -215,3 +215,43 @@ bu.js("""(() => { const m=document.body.innerText.match(/字数：(\\d+)/); retu
   - https://zhuanlan.zhihu.com/p/2116231659972580491
   - https://blog.csdn.net/u010465515/article/details/172503422
   - https://blog.csdn.net/u010465515/article/details/172538803
+## 2026-12-17 晚：交叉导流 + 新稿储备
+
+### 仓库互导（已完成并推送）
+
+三个仓库 README 结尾各加了一节「同一作者的其他开源项目」，互相链：
+
+| 仓库 | 新增指向 | 提交 |
+|---|---|---|
+| aiinfo | asanshell、ledger | `7264ea1`（Gitee 3.0.0 + GitHub main） |
+| asanshell | aiinfo、ledger | `ae7e905`（Gitee main） |
+| ledger | aiinfo、asanshell | `11752e5`（Gitee master + GitHub main） |
+
+为什么做这个：三个产品受众高度重叠（都在 Windows 上折腾开发环境的同一批人），仓库页是最便宜的常驻曝光位，访客看完一个顺手就能点进另一个，零成本、不会过期。
+
+### 新稿储备：`19-csdn-harmony-appgallery.md`
+
+《HarmonyOS NEXT 上架华为应用市场：包被 993 拦了两次，根因不是签名密码》，约 2100 字。
+
+写的是 ledger 上架过程里真实踩的坑，纯技术向，产品只在最后一句带过：
+
+- 993 的真实含义是 Profile 非法（拿 debug profile 打了 release 包），不是密码错
+- p12 / csr / cer / p7b 四件材料的链式关系，以及 Profile 为什么不是「另一个证书」
+- 坑二：AGC 里「上传包」和「版本草稿绑定」是两件事，新包传上去版本草稿还绑着旧包
+- 坑三：`.sign\sign-config.json5` 的优先级高于 `build-profile.json5`，构建日志只有一行 WARN
+- 坑四：图标是 foreground / background / startIcon 三层，安全边距不够会被遮罩裁掉
+- 内容分级问卷必须走完「验证问题」那一步才生效，只存草稿后台看着像填过了
+- 命令行打包三个环境变量 + `assembleApp` 与 `assembleHap` 的区别
+- 心智差异总结：Android 是一个 keystore 走天下，鸿蒙是证书 + Profile + 包名三方绑定
+
+选这个题材的原因：CSDN 判广告的标准是「主体是不是在介绍自家产品」，而上架踩坑记的主体是平台机制和排查过程，产品只是案例——这类内容 CSDN 历来能过，而且搜「鸿蒙 993」「HarmonyOS 上架」的人意图很明确。
+
+### 当天没能继续网页发布的原因
+
+BUA 浏览器会话一整天 `COMMAND_TIMEOUT`。查下来 Chrome 有 12 个进程、主窗口是「菜单管理 - 统一权限」——是用户自己在用浏览器，BUA 接管的那个调试端口不在这个实例上。没去重启浏览器，避免打断手头工作。
+
+所以 CSDN asanshell 稿（`articleId=172624825`）和新稿都还是草稿状态，明天额度刷新后一起发。
+
+### 顺带发现
+
+桌面弹过一个系统报错：`C:\Windows\SystemApps\MicrosoftWindows.Client.AIX_cw5n1h2txyewy\AIXHost...` 提示「Windows 无法访问指定设备、路径或文件」。属 Windows 自带 AI 组件加载失败，与推广无关，已点掉。
