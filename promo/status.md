@@ -20,8 +20,10 @@
 | winget-pkgs | 已提 PR，等 CLA | https://github.com/microsoft/winget-pkgs/pull/507796 | 2026-12-16 | **唯一不要求 star 的官方渠道**。singleton manifest + `ManifestVersion: 1.28.0`，manifest 校验已通过，只剩 CLA。签完就能进 `winget install --id shuyouliu.AsanInfo` |
 | Hacker News | 不可用 | — | — | 账号已注册（`shuyouliu`），但 **Show HN 被平台临时限制**：提交会跳到 `news.ycombinator.com/showlim`，页面上写「We're temporarily restricting Show HNs because of a massive influx」 |
 | dev.to | 不可用 | — | — | 只支持 OAuth，GitHub 账号未开 2FA 时授权原地退回（用户反馈 2FA 开不了） |
-| CSDN ③ | 草稿已存，明日发 | https://editor.csdn.net/md?articleId=172562853 | 2026-12-16 | 用户视角文（12-csdn-workflow.md），**卡在每日发文额度**，见下节 |
-| 知乎 ② | 草稿已存，发布卡住 | https://zhuanlan.zhihu.com/p/2116553126316610964/edit | 2026-12-16 | 同一篇用户视角文，正文（2281 字）、标题、话题「效率工具」都已就位，点发布后按钮停在「发布中...」不返回，等 2 分钟无结果。**待手动点一次确认** |
+| CSDN ③ | 已发布（审核中） | https://blog.csdn.net/u010465515/article/details/172562853 | 2026-12-17 | 用户视角文（12-csdn-workflow.md），12-17 点发布直接过，说明额度按自然日恢复 |
+| 知乎 ② | 草稿未发 | https://zhuanlan.zhihu.com/p/2116553126316610964/edit | 2026-12-16 | 同一篇用户视角文（AsanInfo），正文 2281 字已就位。12-17 实测知乎发布本身没问题（同一编辑器新发 ledger 文一次成功），这篇只是当时卡住，可重试 |
+| CSDN ④ · asanshell | 草稿已存，明日发 | https://editor.csdn.net/md?articleId=172624825 | 2026-12-17 | 《Xshell 到期了，我用 C++ 写了个 0.8 MB 的开源终端》（13-csdn-asanshell.md），正文 3210 字已写入，**当日额度已满**，次日直接点发布 |
+| 知乎 ③ · 阿三记账本 | 已发布 | https://zhuanlan.zhihu.com/p/2116908252621557988 | 2026-12-17 | 《手机开一张销售单，直接打到针式打印机上》（14-ledger-bill-print.md），第 4 篇创作。主打开单 + 241×140 针式套打 + 模板驱动版式 |
 
 ## 转化率诊断（2026-12-16）
 
@@ -59,8 +61,18 @@
   误以为选中再粘贴会把正文**贴成两份**；一旦贴重，最省事的做法是**丢掉草稿重开 `/write`**，别在原地修
 - **知乎发布按钮 disabled 的判断顺序**：先看底部「字数」是否为 0（为 0 说明 Draft.js state 没同步），
   再看「文章话题」是否为空。**字数统计和按钮状态要刷新页面才会更新**，粘贴完直接刷新一次再点发布
-- 知乎正文粘贴要用 `text/html`（`text/plain` 的 markdown 不会解析），转换脚本：`python promo/md2html.py <src.md> <dst.html>`；
+- 知乎正文粘贴要用 `text/html`（`text/plain` 的 markdown 不会解析），转换脚本：`python promo/md2html.py <src.md> <dst.md>`；
   转换前记得把首行 `# 标题` 去掉，否则知乎正文会多出一个和标题重复的 H1
+- **知乎 Draft.js 粘贴必丢第一段**（2026-12-17 实测三次）。把 HTML 直接塞进
+  `new ClipboardEvent('paste', {clipboardData: dt})` 派发给 `.public-DraftEditor-content` 时，
+  不管 html 开头是 `<h1>` 还是 `<p>`，**第一个 block 一定被吞掉**。解法：在 HTML 与 plain 文本前面
+  各加一个零宽空格占位（`<p>\u200b</p>` / `\u200b\n`），让第一个 block 被吃掉的是占位段
+- **清空 Draft.js 正文**：DOM 选区（`range.selectNodeContents` + `sel.addRange`）能选中 2600 字，
+  但按 Delete 无效——Draft 只认自己的 editorState。可用的是
+  `document.execCommand('delete', false, null)`，执行后 `innerText.length` 归 1
+- **CSDN 新编辑器的正文容器是 `.editor__inner`（contenteditable），不是 CodeMirror**。
+  `bu.type(css('.editor__inner'), 全文)` 能一次写入 3200 字，但**是追加不是替换**，
+  写之前必须先 `bu.hotkey('ctrl','a')` + `bu.press_key('Delete')`，且删除后 `innerText.length` 是 1 不是 0
 
 ## winget 这次踩的坑（重要）
 
