@@ -25,6 +25,7 @@
 | CSDN ④ · asanshell | 草稿已存，明日发 | https://editor.csdn.net/md?articleId=172624825 | 2026-12-17 | 《Xshell 到期了，我用 C++ 写了个 0.8 MB 的开源终端》（13-csdn-asanshell.md），正文 3210 字已写入，**当日额度已满**，次日直接点发布 |
 | 掘金 ② · asanshell | 已发布 | 链接待补（掘金搜索索引延迟） | 2026-12-17 | 同一篇 asanshell 文，分类「客户端」，标签 C++。编辑器是 bytemd + CodeMirror 5，需用 `execCommand('insertText')` 写入 |
 | 知乎回答 ① · asanshell | 已发布 | https://www.zhihu.com/question/437940600/answer/2116911668659857213 | 2026-12-17 | 答「有没有什么好用么开源ssh客户端？」——**10.2 万浏览**，问题下原有 24 个回答。这是目前 ROI 最高的一条：问题本身有长期搜索流量，回答里坦白列了四项没做完的功能，避免广告腔 |
+| 知乎回答 ④ · AsanInfo 横向对比 | 已发布 | https://www.zhihu.com/question/484008212/answer/2116916321057240023 | 2026-12-17 | 答「桌面便签哪个软件好用？」——**361 万浏览**，32 个回答、头部 140 赞。写法是逐个点评竞品短板（Sticky Notes / 简单便签 / 敬业签 / 滴答清单 / 云笔记），最后落在自己写了一个，比纯推荐更可信 |
 | 知乎回答 ③ · AsanInfo | 已发布 | https://www.zhihu.com/question/531482505/answer/2116913896141473310 | 2026-12-17 | 答「有没有可以嵌到桌面上的便签，无广告，没弹窗，最好还是透明的？」——**12.9 万浏览**。这个问题描述几乎是 AsanInfo 的需求书，按「嵌桌面/无广告/没弹窗/透明」四条逐条对，转化意图最强 |
 | 知乎回答 ② · 阿三记账本 | 已发布 | https://www.zhihu.com/question/327830513/answer/2116912452583546890 | 2026-12-17 | 答「有没有免费的进销存软件？」——**3.7 万浏览**，43 个回答。回答里专门写了「它不做什么」一节，明确说没有库存/多仓库/多用户，劝退错位用户，避免被踩 |
 | 知乎 ③ · 阿三记账本 | 已发布 | https://zhuanlan.zhihu.com/p/2116908252621557988 | 2026-12-17 | 《手机开一张销售单，直接打到针式打印机上》（14-ledger-bill-print.md），第 4 篇创作。主打开单 + 241×140 针式套打 + 模板驱动版式 |
@@ -96,6 +97,46 @@
   按空格/退格只能骗过小改动，对整篇无效
 - 问题和文章页看到「编辑回答 / 更新」按钮，说明**我的内容已存在**（草稿或已发布），
   不等于已发布；用 `document.body.innerText.indexOf('<产品名>')` 在问题页正文里找，找不到就是没上
+
+## 【关键】知乎长文写入唯一可靠做法：CDP Input.insertText（2026-12-17 定案）
+
+试过七种写法，只有一种能同时满足「内容完整 + 换行正确 + 字数同步 + 发布按钮点亮」：
+
+```python
+# 1. 先真实点进编辑器（click_xy 到 .public-DraftEditor-content 内部）
+box = bu.js("""(() => { const e=document.querySelector('.public-DraftEditor-content');
+  e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect();
+  return [Math.round(r.left+r.width/2), Math.round(r.top+25)].join(','); })()""")
+x, y = map(int, box.split(","))
+bu.click_xy(int(x/1280*1000), int(y/960*1000))   # click_xy 是 0~1000 相对坐标
+time.sleep(1.2)
+
+# 2. 需要清空时，真实按键（不是 execCommand）
+bu.hotkey("ctrl", "a"); time.sleep(0.8); bu.press_key("Delete"); time.sleep(1.5)
+
+# 3. 用 CDP 直接注入，\n 会被正确转成段落
+bu.cdp("Input.insertText", text=全文)
+```
+
+为什么其他写法都不行：
+
+| 写法 | 结果 |
+|---|---|
+| `execCommand('insertText', 全文含\n)` | 只留下最后一行，前面全被吃 |
+| `execCommand('insertText')` 逐行 + `insertParagraph` | 第二次开始光标跳回文档开头，段落顺序全乱 |
+| `execCommand('insertText')` 逐行 + `insertLineBreak` | 只写进第一行 |
+| `dispatchEvent(ClipboardEvent('paste'))` | 同一段插 3~4 份 |
+| `execCommand('insertHTML', html)` | DOM 里内容完整、顺序正确，但**「字数：0」**，发布按钮始终 disabled |
+| `bu.type(全文)` | 必须传 ref；`bu.type("nX", text)` 会先 click 该 ref，click 后焦点丢失，报 `no editable element is focused after click` |
+| `execCommand('delete')` 清空 | 能清 DOM，但 Draft state 可能仍是旧的（字数不变），僵尸内容 |
+
+**判断成败的唯一硬指标是「字数：N」**：
+```python
+bu.js("""(() => { const m=document.body.innerText.match(/字数：(\\d+)/); return m?m[1]:'?'; })()""")
+```
+字数为 0 就是没写进去，哪怕 `innerText.length` 有一千多。字数对了，`button.disabled` 自然变 false。
+
+**`bu` 没有 `press`，是 `press_key`**；`bu.scroll` 签名是 `scroll(direction='down', amount=1)`，`amount` 只能是 1~10 的整数（屏数），不是像素。
 
 ## winget 这次踩的坑（重要）
 
