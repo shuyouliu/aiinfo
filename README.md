@@ -256,3 +256,8 @@ GitHub Actions 也是每次提交都在 Windows 上重新编译一遍。
 ## 许可证
 
 见 [LICENSE](LICENSE)。
+
+## 同一作者的其他开源项目
+
+- **[asanShell](https://gitee.com/shuyouliu/asanshell)** — 0.9 MB 的 Windows 开源 SSH 终端，C++17 / Qt6 自己画字符网格，不套 WebView。中文双宽对齐、输入法不乱跳、滚轮方向按场景分开处理，带 SFTP 和 -L / -D 隧道
+- **[阿三记账本](https://gitee.com/shuyouliu/ledger)** — HarmonyOS NEXT 上的记账 + 开单 App。手机开完单直接打到针式打印机，按纸质二联单版式套打，已上架华为应用市场（搜「阿三记账本」）
