@@ -20,7 +20,7 @@
 | winget-pkgs | 已提 PR，等 CLA | https://github.com/microsoft/winget-pkgs/pull/507796 | 2026-12-16 | **唯一不要求 star 的官方渠道**。singleton manifest + `ManifestVersion: 1.28.0`，manifest 校验已通过，只剩 CLA。签完就能进 `winget install --id shuyouliu.AsanInfo` |
 | Hacker News | 不可用 | — | — | 账号已注册（`shuyouliu`），但 **Show HN 被平台临时限制**：提交会跳到 `news.ycombinator.com/showlim`，页面上写「We're temporarily restricting Show HNs because of a massive influx」 |
 | dev.to | 不可用 | — | — | 只支持 OAuth，GitHub 账号未开 2FA 时授权原地退回（用户反馈 2FA 开不了） |
-| CSDN ③ | 已发布（审核中） | https://blog.csdn.net/u010465515/article/details/172562853 | 2026-12-17 | 用户视角文（12-csdn-workflow.md），12-17 点发布直接过，说明额度按自然日恢复 |
+| CSDN ③ | **审核未通过（广告·营销推广）** | https://blog.csdn.net/u010465515/article/details/172562853 | 2026-12-17 | 用户视角文（12-csdn-workflow.md），12-17 发布后 4 阅读即被驳回，点「发布文章」弹出的原文是「审核未通过 / 广告·营销推广」。**已把文末双仓库 URL 改成纯文本仓库名、删掉「点个 star」那句，重新提交仍然一样**。结论：CSDN 只吃技术文，产品介绍/使用体验这类通篇讲自己软件的一律判广告，改措辞救不回来 |
 | 知乎 ② | 已发布 | https://zhuanlan.zhihu.com/p/2116553126316610964 | 2026-12-16 | 用户视角文（AsanInfo），**12-16 点发布时界面卡在「发布中...」，实际已成功**，12-17 复查已在线，草稿页显示「更新」而非「发布」即已上线 |
 | CSDN ④ · asanshell | 草稿已存，明日发 | https://editor.csdn.net/md?articleId=172624825 | 2026-12-17 | 《Xshell 到期了，我用 C++ 写了个 0.8 MB 的开源终端》（13-csdn-asanshell.md），正文 3210 字已写入，**当日额度已满**，次日直接点发布 |
 | 掘金 ② · asanshell | 已发布 | https://juejin.cn/post/7719833556023050280 | 2026-12-17 | 同一篇 asanshell 文，分类「客户端」，标签 C++。编辑器是 bytemd + CodeMirror 5，需用 `execCommand('insertText')` 写入 |
@@ -51,6 +51,12 @@
 
 - **免费账号每天只能发 2 篇**。超出点发布不会报字段错误，而是弹「今日发文已达上限」的会员引导框，
   页面停在原地，URL 不跳转——很容易误判成「按钮点不动」或「标签没选对」
+- **CSDN 审核的硬红线是「广告·营销推广」**（2026-12-17 实测）。判断标准不是有没有外链，
+  而是**文章主体是不是在介绍自家产品**：用户视角/使用体验/痛点解决类的文，即使把文末 URL
+  改成「仓库名 shuyouliu/aiinfo」的纯文本、删掉「点个 star」，重新提交依然被驳回
+- 反过来，**纯技术文能过**：①「1 万行 C++ 手写 UI 的几个坑」标了「高质量」，
+  ②「Electron 120 MB / Tauri 8 MB / Win32 494 KB 差在哪」161 阅读 3 收藏。
+  所以往 CSDN 投，标题和正文都得是技术实现，产品只作为案例出现，不能作为主角
 - 草稿会自动保存，第二天打开 `editor.csdn.net/md?articleId=<id>` 直接点发布即可
 - **自定义标签要博客等级 ≥ 3**，否则红字提示「博客等级不满足三级，无法创建自定义标签」，
   只能从右侧推荐词里点选
