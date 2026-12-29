@@ -2,6 +2,9 @@ import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { DocPage, Project, Store, StoreIO } from '../model/Store';
 
+const GITEE_RELEASES: string = 'https://gitee.com/shuyouliu/aiinfo/releases';
+const GITHUB_RELEASES: string = 'https://github.com/shuyouliu/aiinfo/releases';
+
 @Entry
 @Component
 struct Index {
@@ -20,6 +23,17 @@ struct Index {
   private reload(): void {
     this.store = StoreIO.load(this.ctx());
     this.backups = StoreIO.backupCount(this.ctx());
+  }
+
+  private openUrl(url: string): void {
+    const ctx = this.ctx();
+    ctx.startAbility({
+      action: 'ohos.want.action.viewData',
+      entities: ['entity.system.browsable'],
+      uri: url
+    }).catch(() => {
+      this.tip = `没能打开浏览器，请手动访问 ${url}`;
+    });
   }
 
   build() {
@@ -70,6 +84,34 @@ struct Index {
       }
       .width('100%')
       .padding({ left: 18, right: 18, bottom: 10 })
+
+      Row() {
+        Column() {
+          Text('电脑版 AsanInfo（Windows）').fontSize(14).fontColor('#EDF1F7')
+          Text('单文件 555 KB，装上后手机扫码就是同一份资料').fontSize(11).fontColor('#8A94A6').margin({ top: 3 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Text('下载 ›').fontSize(13).fontColor('#4C9AFF').onClick(() => {
+          this.openUrl(GITEE_RELEASES);
+        })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .backgroundColor('#151B25')
+      .borderRadius(12)
+      .margin({ left: 18, right: 18, bottom: 8 })
+      .onClick(() => {
+        this.openUrl(GITEE_RELEASES);
+      })
+
+      Text('Gitee 打不开？用 GitHub 镜像下载')
+        .fontSize(11)
+        .fontColor('#6F7A8B')
+        .margin({ bottom: 8 })
+        .onClick(() => {
+          this.openUrl(GITHUB_RELEASES);
+        })
 
       List() {
         ForEach(this.store.projects, (p: Project) => {

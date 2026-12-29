@@ -43,3 +43,4 @@ phone/.hvigor/
 phone/.idea/
 phone/local.properties
 phone/*.hap
+phone/.sign/
