@@ -1,6 +1,6 @@
 # 发布记录
 
-最后更新：2026-12-16
+最后更新：2026-12-29
 
 | 渠道 | 状态 | 链接 | 日期 | 备注 |
 |---|---|---|---|---|
@@ -416,3 +416,37 @@ CSDN 那篇是昨天额度满卡住的草稿，今天一次点通。知乎那篇
 ### 小红书这条路要先解决图
 
 小红书发笔记必须有图，而 ledger 的现有截图全是真实客户名和金额，不能用。要做的话得先生成一套不涉及真实数据的封面/示意图（Excel 表格 vs 开单界面的对比、三种错法的清单卡），这一步可以用图片生成工具做，纯抽象图形，不带任何业务数据。
+
+## 2026-12-29：v3.2.0 —— 投屏电脑端与 SSH 终端并入 tools/
+
+### 代码
+
+- 提交 `5c6a8aa`（branches: Gitee `3.0.0` + `master`、GitHub `3.0.0` + `main`），tag `v3.2.0`
+- **Gitee master 终于追平**：原先停在 11 天前、落后 15 个提交，访客看到的是旧 README；这次直接 fast-forward 到 `5c6a8aa`，GitHub main 同步
+- 面板体积 494,080 → 502,784 字节（491 KB），版本资源 3.2.0.0，零 DLL 依赖不变
+- `win32\bin\AsanInfo.exe` 已入库，两条 raw 下载链接（Gitee master / GitHub main）实测都返回新包：GitHub raw `Content-Length=502784`
+
+### 产物（本地 dist\，未上传）
+
+| 文件 | 大小 | 内含 |
+|---|---|---|
+| `AsanInfo-v3.2.0-win64.zip` | 372,535 B（364 KB） | AsanInfo.exe + LICENSE + 双 README + `tools\asancast\阿三投屏.exe` + 使用说明 |
+| `asanshell-win64.zip` | 37,226,747 B（35.5 MB） | 终端 48 文件 / 88.3 MB 的 Qt6 运行时，压缩后 |
+| `release-notes-3.2.0.md` | — | Features 页正文，发布时直接贴 |
+
+### 三个工具实测（进程级）
+
+| 场景 | 结果 |
+|---|---|
+| 面板 + 投屏 | AsanInfo 49.8 MB / 阿三投屏 69.3 MB，两个独立进程 |
+| 面板 + 终端 | AsanInfo 49.7 MB / asanshell 60.5 MB，面板内存不涨 |
+
+### 没做成的
+
+- **GitHub / Gitee Release 都没建**：`gh` 未登录、`GITHUB_TOKEN` 为空；内置浏览器打开 `gitee.com/.../releases/new` 直接 403（未登录）；桌面此时停在锁屏，没法用 Chrome 的登录态。两个 Release 都需要本人登录后点一下（见下）
+- **本周未发新渠道**：同样卡在登录态，`promo/21-aiinfo-v320-tools.md` 已写好（标题《491 KB 的面板，为什么我把它旁边两个工具做成了独立进程》），技术向、无外链，适合 CSDN / 知乎 / 头条
+
+### 待点一下的两步（各 30 秒）
+
+1. Gitee：`gitee.com/shuyouliu/aiinfo/releases/new` → tag 选 `v3.2.0` → 正文贴 `dist\release-notes-3.2.0.md` → 附件传 `dist\AsanInfo-v3.2.0-win64.zip`
+2. GitHub：`github.com/shuyouliu/aiinfo/releases/new` → 同上（附件可选 `asanshell-win64.zip` 一起传）
