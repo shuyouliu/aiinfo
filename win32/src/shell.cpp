@@ -31,6 +31,12 @@ IDM_SHOT          = 2080,      // 立刻截屏
     IDM_ACC_EXEC_CMD  = 2101,      // 设置账号执行命令…
     IDM_EXIT       = 2090,
 
+    // 外部工具：独立 exe，主程序只拉起
+    IDM_TOOL_CAST     = 2200,      // 阿三投屏（电脑端）
+    IDM_TOOL_SHELL    = 2201,      // asanshell（带当前账号）
+    IDM_TOOL_DIR      = 2202,      // 打开工具目录
+    IDM_TOOL_PIN      = 2203,      // 写成本项目快捷方式
+
     IDM_ED_COPY_SEL  = 3001,
     IDM_ED_COPY_LINE = 3002,
     IDM_ED_COPY_PARA = 3003,
@@ -249,6 +255,10 @@ void LoadConfigNow()
     g_cfg.sideW        = IniInt(L"SideW", (int)kSideW);
     g_cfg.jzExe        = IniStr(L"JzExe", L"");
     g_cfg.execCmd      = IniStr(L"ExecCmd", L"");
+    g_cfg.toolsDir     = IniStr(L"ToolsDir", L"");
+    g_cfg.castExe      = IniStr(L"CastExe", L"");
+    g_cfg.shellExe     = IniStr(L"ShellExe", L"");
+    g_cfg.sshHost      = IniStr(L"SshHost", L"");
 
     if (fresh)
     {
@@ -290,6 +300,10 @@ void SaveConfigNow()
     IniSet(L"SideW", g_cfg.sideW);
     IniSetStr(L"JzExe", g_cfg.jzExe);
     IniSetStr(L"ExecCmd", g_cfg.execCmd);
+    IniSetStr(L"ToolsDir", g_cfg.toolsDir);
+    IniSetStr(L"CastExe", g_cfg.castExe);
+    IniSetStr(L"ShellExe", g_cfg.shellExe);
+    IniSetStr(L"SshHost", g_cfg.sshHost);
 }
 
 // ------------------------------------------------------------------ 自启
@@ -741,6 +755,33 @@ void ShowWindowMenu()
     AppendMenuW(menu, MF_STRING, IDM_ACC_EXEC_CMD, L"设置账号执行命令…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+    // 外部工具：两个都是独立 exe，主程序只负责拉起，不占自己内存
+    {
+        HMENU tools = CreatePopupMenu();
+
+        std::wstring castLabel = L"阿三投屏（电脑端）";
+        {
+            std::wstring exe;
+            if (!ToolExe(kToolCast, &exe)) castLabel += L"　—　未安装";
+        }
+        AppendMenuW(tools, MF_STRING, IDM_TOOL_CAST, castLabel.c_str());
+        AppendMenuW(tools, MF_STRING | MF_GRAYED, 0, L"手机端：华为应用市场搜「阿三投屏」");
+
+        std::wstring shellLabel = L"SSH 终端（asanshell）";
+        {
+            Account* a = AccAt(AccSelectedIndex());
+            if (a && !a->account.empty()) shellLabel += L"：" + a->account;
+            else                          shellLabel += L"：未选账号";
+        }
+        AppendMenuW(tools, MF_STRING, IDM_TOOL_SHELL, shellLabel.c_str());
+        AppendMenuW(tools, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(tools, MF_STRING, IDM_TOOL_PIN, L"把这两个工具加到本项目快捷方式");
+        AppendMenuW(tools, MF_STRING, IDM_TOOL_DIR, L"打开工具目录…");
+
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)tools, L"工具（独立进程）");
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
     HMENU data = CreatePopupMenu();
     {
         wchar_t pathLabel[MAX_PATH + 16];
@@ -855,6 +896,19 @@ void ShowWindowMenu()
         break;
     case IDM_ACC_EXEC_CMD:
         AccViewOpenExecCmd();
+        break;
+    case IDM_TOOL_CAST:
+        ToolRunCast();
+        break;
+    case IDM_TOOL_SHELL:
+        ToolRunShell();
+        break;
+    case IDM_TOOL_PIN:
+        ToolPinToProject();
+        RepaintNow();
+        break;
+    case IDM_TOOL_DIR:
+        ToolOpenDir();
         break;
     case IDM_DATADIR:
         if (PickStoreDir())

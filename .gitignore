@@ -19,6 +19,13 @@ win32/shots/
 
 # ---- 发布包（走 Releases 附件，不入库）----
 dist/
+out/
+
+# ---- 外部工具的编译产物（源码入库，产物不入库）----
+tools/asanshell/build/
+tools/asanshell/dist/
+tools/asancast/bin/
+tools/asancast/obj/
 
 # ---- 系统 ----
 Thumbs.db

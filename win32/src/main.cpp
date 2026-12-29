@@ -681,6 +681,17 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
         if (GetEnvironmentVariableW(L"ASANINFO_ACCSELFTEST", buf, 16) > 0)
             AccSelfTest();
     }
+
+    // 测试用：ASANINFO_TOOLTEST=cast|shell 启动即拉起对应工具，
+    // 用来核对「找路径 + 传参」这条链路，不用手点菜单
+    {
+        wchar_t buf[32] = { 0 };
+        if (GetEnvironmentVariableW(L"ASANINFO_TOOLTEST", buf, 32) > 0)
+        {
+            if (_wcsicmp(buf, L"cast") == 0)       ToolRunCast();
+            else if (_wcsicmp(buf, L"shell") == 0) ToolRunShell();
+        }
+    }
     {
         DocPage* g = ActivePage();
         DocSetText(g ? g->text : L"");

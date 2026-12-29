@@ -150,6 +150,12 @@ static int                       g_accDragFrom = -1;  // 正在拖的行（项�
 static float                     g_accDragY0 = 0;
 static bool                      g_accDragMoved = false;
 
+// 给外部工具（tools.cpp）用：菜单里「终端（当前账号）」取的就是这个下标
+int AccSelectedIndex()
+{
+    return g_accSel;
+}
+
 // ================================================================== CSV
 
 // 一行一份：账号,密码,卖状态,备注（含逗号/引号/换行的字段加引号，引号双写）

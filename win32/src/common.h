@@ -99,6 +99,11 @@ struct Config {
     int  sideW        = (int)kSideW;     // 左栏宽（拖分隔条改）
     std::wstring jzExe;                 // 旧键 JzExe：快捷执行默认模板的来源（机战账号队列.exe）
     std::wstring execCmd;               // 快捷执行的命令模板，含 {account} {password} 占位符
+    // 外部工具：都是独立 exe，主程序只负责拉起，不在本进程里加载任何东西
+    std::wstring toolsDir;               // 工具目录，默认 <exe 目录>\tools
+    std::wstring castExe;                // 阿三投屏（电脑端）的 exe，空则按默认位置找
+    std::wstring shellExe;               // asanshell 的 exe，空则按默认位置找
+    std::wstring sshHost;                // 默认 SSH 主机（备注里没写 host 时用它）
     std::wstring dataDir;               // 运行期解析出的数据目录，不写进 ini
 };
 
@@ -416,7 +421,22 @@ void                  AccViewOpenExecCmd();     // 直接弹「设置账号执�
 int                   AccViewCount();
 bool                  AccViewSearchFocus();
 std::wstring          AccViewStatusText();       // 状态栏那行
+int                   AccSelectedIndex();        // 当前选中的账号下标，-1 表示没选
 void                  AccSelfTest();             // 逻辑自检（不碰真实数据），报告写 data\acc-selftest.txt
+
+// ------------------------------------------------------------------ 外部工具（tools.cpp）
+// 阿三投屏（电脑端）和 asanshell 都是独立 exe：主程序只 CreateProcess 拉起，
+// 自己一个字节都不加载，所以常驻内存不受影响。
+enum ToolKind { kToolCast = 0, kToolShell = 1 };
+
+std::wstring ToolDir();                          // 工具根目录（ini 可改，默认 <exe>\tools）
+bool         ToolExe(ToolKind kind, std::wstring* out);   // 找不到返回 false
+void         ToolRunCast();                      // 拉起电脑端投屏
+void         ToolRunShell();                     // 拉起 asanshell，带上当前选中账号
+void         ToolRunShellFor(int accIndex);      // 带上指定账号（-1 = 不带）
+void         ToolOpenDir();                      // 资源管理器打开工具目录
+void         ToolPinToProject();                 // 把两个工具写成本项目的快捷方式
+void         ToolHint();                         // 工具缺失时给一句人话
 
 // ------------------------------------------------------------------ 修改历史（history.cpp）
 struct HistEntry {
