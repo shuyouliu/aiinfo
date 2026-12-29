@@ -1,16 +1,16 @@
-# 阿三信息 · 手机端（HarmonyOS）
+﻿# 阿三信息 · 手机端（HarmonyOS）
 
 电脑端 AsanInfo 的随身版：同一套项目、页、快捷方式、账号，手机上看、改、查。
 真正让它有用的是**扫电脑上的二维码，双向同步**——不是把电脑的资料导出来一份快照，
 而是两边各自改动以后合到一起，谁的内容都不丢。
 
 - 包名：`com.shuyouliu.aiinfo`
-- 版本：1.0.1（versionCode 1000001）
+- 版本：1.0.2（versionCode 1000002）
 - 设备：phone（HarmonyOS 5.0+）
 - 权限：INTERNET、GET_NETWORK_INFO、CAMERA（只为扫那个配对码）
 - 不联网到任何服务器，不注册账号，不埋点；同步只走同一局域网
-- 首页带「电脑版 AsanInfo（Windows）」下载入口，点开跳到
-  <https://gitee.com/shuyouliu/aiinfo/releases>（Gitee 打不开时用 GitHub 镜像）
+- 首页给出电脑版下载链接（可长按或点「复制」拿走，不做跳转）：
+  `https://gitee.com/shuyouliu/aiinfo/releases`
 
 ## 三段界面
 

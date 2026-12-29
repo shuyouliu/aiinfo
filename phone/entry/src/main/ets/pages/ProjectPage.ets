@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit';
+﻿import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { DocPage, Project, Store, StoreIO } from '../model/Store';
 
@@ -63,7 +63,7 @@ struct ProjectPage {
   build() {
     Column() {
       Row() {
-        Text('‹ 返回').fontSize(15).fontColor('#8A94A6').onClick(() => {
+        Text('‹ 返回').fontSize(15).fontColor('#C3CBD8').onClick(() => {
           this.commit();
           router.back();
         })
@@ -96,7 +96,7 @@ struct ProjectPage {
           ForEach(this.proj ? this.proj.pages : [], (g: DocPage) => {
             Text(g.name)
               .fontSize(13)
-              .fontColor(this.page && this.page.id === g.id ? '#FFFFFF' : '#9AA4B4')
+              .fontColor(this.page && this.page.id === g.id ? '#FFFFFF' : '#C3CBD8')
               .padding({ left: 12, right: 12, top: 6, bottom: 6 })
               .margin({ right: 8 })
               .backgroundColor(this.page && this.page.id === g.id ? '#2F6FED' : '#1B2330')
@@ -140,7 +140,8 @@ struct ProjectPage {
 
       TextArea({ text: this.text, placeholder: '在这里记录命令、链接、账号线索……' })
         .fontSize(14)
-        .fontColor('#DDE3EC')
+        .fontColor('#E8EDF5')
+        .placeholderColor('#9AA4B4')
         .backgroundColor('#141A23')
         .borderRadius(12)
         .padding(12)

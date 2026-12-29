@@ -1,9 +1,9 @@
 import { common } from '@kit.AbilityKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { router } from '@kit.ArkUI';
 import { DocPage, Project, Store, StoreIO } from '../model/Store';
 
-const GITEE_RELEASES: string = 'https://gitee.com/shuyouliu/aiinfo/releases';
-const GITHUB_RELEASES: string = 'https://github.com/shuyouliu/aiinfo/releases';
+const PC_DOWNLOAD_URL: string = 'https://gitee.com/shuyouliu/aiinfo/releases';
 
 @Entry
 @Component
@@ -20,19 +20,21 @@ struct Index {
     this.reload();
   }
 
+  onPageShow(): void {
+    this.reload();
+  }
+
   private reload(): void {
     this.store = StoreIO.load(this.ctx());
     this.backups = StoreIO.backupCount(this.ctx());
   }
 
-  private openUrl(url: string): void {
-    const ctx = this.ctx();
-    ctx.startAbility({
-      action: 'ohos.want.action.viewData',
-      entities: ['entity.system.browsable'],
-      uri: url
+  private copyUrl(): void {
+    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, PC_DOWNLOAD_URL);
+    pasteboard.getSystemPasteboard().setData(data).then(() => {
+      this.tip = '电脑版链接已复制，粘到浏览器里打开';
     }).catch(() => {
-      this.tip = `没能打开浏览器，请手动访问 ${url}`;
+      this.tip = '复制失败，长按上面那行链接也能复制';
     });
   }
 
@@ -61,11 +63,12 @@ struct Index {
           })
         Button('新建项目')
           .fontSize(15)
+          .fontWeight(FontWeight.Medium)
           .height(42)
           .margin({ left: 10 })
           .layoutWeight(1)
-          .backgroundColor('#1E2734')
-          .fontColor('#D8DEE9')
+          .backgroundColor('#2B3646')
+          .fontColor('#F5F8FF')
           .onClick(() => {
             const s = this.store;
             const pid = StoreIO.newId('p');
@@ -85,33 +88,40 @@ struct Index {
       .width('100%')
       .padding({ left: 18, right: 18, bottom: 10 })
 
-      Row() {
-        Column() {
-          Text('电脑版 AsanInfo（Windows）').fontSize(14).fontColor('#EDF1F7')
-          Text('单文件 555 KB，装上后手机扫码就是同一份资料').fontSize(11).fontColor('#8A94A6').margin({ top: 3 })
+      Column() {
+        Text('电脑版 AsanInfo（Windows，555 KB 单文件）').fontSize(13).fontColor('#EDF1F7')
+        Row() {
+          Text(PC_DOWNLOAD_URL)
+            .fontSize(11)
+            .fontColor('#8FB6FF')
+            .layoutWeight(1)
+            .maxLines(2)
+            .copyOption(CopyOptions.LocalDevice)
+          Button('复制')
+            .fontSize(11)
+            .fontColor('#D8DEE9')
+            .height(28)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor('#2A3444')
+            .margin({ left: 8 })
+            .onClick(() => {
+              this.copyUrl();
+            })
         }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        Text('下载 ›').fontSize(13).fontColor('#4C9AFF').onClick(() => {
-          this.openUrl(GITEE_RELEASES);
-        })
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .margin({ top: 6 })
+        Text('长按链接也能复制，粘到浏览器打开；手机上先扫码同步，电脑端装好两边同一份资料')
+          .fontSize(10)
+          .fontColor('#7A8494')
+          .margin({ top: 6 })
       }
+      .alignItems(HorizontalAlign.Start)
       .width('100%')
       .padding({ left: 14, right: 14, top: 12, bottom: 12 })
       .backgroundColor('#151B25')
       .borderRadius(12)
-      .margin({ left: 18, right: 18, bottom: 8 })
-      .onClick(() => {
-        this.openUrl(GITEE_RELEASES);
-      })
-
-      Text('Gitee 打不开？用 GitHub 镜像下载')
-        .fontSize(11)
-        .fontColor('#6F7A8B')
-        .margin({ bottom: 8 })
-        .onClick(() => {
-          this.openUrl(GITHUB_RELEASES);
-        })
+      .margin({ left: 18, right: 18, bottom: 10 })
 
       List() {
         ForEach(this.store.projects, (p: Project) => {
@@ -137,17 +147,18 @@ struct Index {
       }
       .layoutWeight(1)
       .width('100%')
-      .padding({ left: 18, right: 18 })
+      .padding({ left: 18, right: 18, bottom: 6 })
       .scrollBar(BarState.Off)
 
       Column() {
         Text(this.tip.length > 0 ? this.tip : `本地备份 ${this.backups} 份，同步前会自动再备份一次`)
           .fontSize(12)
-          .fontColor(this.tip.length > 0 ? '#E8A33D' : '#6F7A8B')
+          .fontColor(this.tip.length > 0 ? '#E8A33D' : '#7F8A9B')
           .margin({ bottom: 6 })
       }
       .width('100%')
-      .padding({ bottom: 14 })
+      .padding({ top: 6, bottom: 14 })
+      .backgroundColor('#0E1116')
     }
     .width('100%')
     .height('100%')
