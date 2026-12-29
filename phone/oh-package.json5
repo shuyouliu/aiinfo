@@ -1,0 +1,11 @@
+{
+  "modelVersion": "5.0.5",
+  "name": "aiinfo-phone",
+  "version": "1.0.0",
+  "description": "阿三信息手机端：与电脑端双向同步项目资料",
+  "main": "",
+  "author": "shuyouliu",
+  "license": "Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {}
+}

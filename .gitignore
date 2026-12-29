@@ -35,3 +35,11 @@ desktop.ini
 # ---- IDE ----
 .idea/
 promo/_csdn*_live.txt
+phone/entry/build/
+phone/build/
+phone/oh_modules/
+phone/entry/oh_modules/
+phone/.hvigor/
+phone/.idea/
+phone/local.properties
+phone/*.hap

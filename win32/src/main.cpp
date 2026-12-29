@@ -597,9 +597,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         return 0;
 
+    case WM_ASANINFO_SYNC_APPLIED:
+        // 手机那侧合并完了，同步线程已经写好 projects.json，这里只负责重新加载
+        SyncOnUiReload();
+        return 0;
+
     case WM_DESTROY:
         KillTimer(hwnd, 1);
         KillTimer(hwnd, 2);
+        SyncStop();
 ShotHotkeyUnregister(hwnd);
         AccViewDropDialogs();
         HistoryWindowClose();
@@ -691,6 +697,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int)
             if (_wcsicmp(buf, L"cast") == 0)       ToolRunCast();
             else if (_wcsicmp(buf, L"shell") == 0) ToolRunShell();
         }
+    }
+
+    // 测试用：ASANINFO_SYNCTEST=1 启动就开同步窗（地址/配对码写 data\sync-test.txt）
+    {
+        wchar_t buf[8] = { 0 };
+        if (GetEnvironmentVariableW(L"ASANINFO_SYNCTEST", buf, 8) > 0)
+            SyncOpenWindow();
     }
     {
         DocPage* g = ActivePage();

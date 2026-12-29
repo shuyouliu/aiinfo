@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 # NOTE: keep this file ASCII-only. Windows PowerShell 5.1 parses scripts
 # without a BOM using the ANSI code page, so non-ASCII text here breaks parsing.
@@ -94,6 +94,7 @@ $flags = @(
     '-lole32',
     '-luuid',
     '-ladvapi32',
+    '-lws2_32',
     '-Wl,--gc-sections',
     '-ffunction-sections',
     '-fdata-sections'

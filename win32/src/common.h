@@ -438,6 +438,19 @@ void         ToolOpenDir();                      // 资源管理器打开工具�
 void         ToolPinToProject();                 // 把两个工具写成本项目的快捷方式
 void         ToolHint();                         // 工具缺失时给一句人话
 
+// ------------------------------------------------------------------ 手机同步（sync.cpp）
+// PC 起一个只在局域网里开的 HTTP 服务，手机扫二维码拿到地址和一次性配对码。
+// 数据不整包覆盖：先比对成一条条，用户在手机上勾选哪些合并、冲突怎么处理。
+#define WM_ASANINFO_SYNC_APPLIED (WM_APP + 30)
+
+void           SyncOpenWindow();                 // 起服务 + 开二维码窗
+void           SyncStop();                       // 停服务（关窗时自动调）
+void           SyncOnUiReload();                 // 同步写盘后由界面线程重新加载
+const wchar_t* SyncStatusLine();
+
+// 二维码编码（qr.cpp）：只做 Byte 模式 + 纠错 L + 版本 1~6（<=134 字节）
+bool QrBuild(const char* text, std::vector<uint8_t>* modules, int* size);
+
 // ------------------------------------------------------------------ 修改历史（history.cpp）
 struct HistEntry {
     long long    t = 0;            // 记录时间（毫秒）

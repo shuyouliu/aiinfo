@@ -36,6 +36,7 @@ IDM_SHOT          = 2080,      // 立刻截屏
     IDM_TOOL_SHELL    = 2201,      // asanshell（带当前账号）
     IDM_TOOL_DIR      = 2202,      // 打开工具目录
     IDM_TOOL_PIN      = 2203,      // 写成本项目快捷方式
+    IDM_SYNC_MOBILE   = 2210,      // 手机同步：开二维码窗
 
     IDM_ED_COPY_SEL  = 3001,
     IDM_ED_COPY_LINE = 3002,
@@ -779,6 +780,7 @@ void ShowWindowMenu()
         AppendMenuW(tools, MF_STRING, IDM_TOOL_DIR, L"打开工具目录…");
 
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)tools, L"工具（独立进程）");
+        AppendMenuW(menu, MF_STRING, IDM_SYNC_MOBILE, L"手机同步（二维码）…");
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
@@ -909,6 +911,11 @@ void ShowWindowMenu()
         break;
     case IDM_TOOL_DIR:
         ToolOpenDir();
+        break;
+    case IDM_SYNC_MOBILE:
+        StoreSyncActiveText();
+        StoreSaveNow();
+        SyncOpenWindow();
         break;
     case IDM_DATADIR:
         if (PickStoreDir())

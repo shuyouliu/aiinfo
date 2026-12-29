@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "阿三信息手机端主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "随身查看与编辑项目资料，扫码与电脑双向同步"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "阿三信息"
+    },
+    {
+      "name": "camera_reason",
+      "value": "扫描电脑上的二维码以配对同步"
+    }
+  ]
+}
