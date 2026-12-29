@@ -48,6 +48,22 @@
 - 电脑端：`data\backup\projects-<时间戳>.json`，同样留 30 份
 - 回退办法：把备份文件复制成 `store.json` / `projects.json` 覆盖回去，重启 App / 面板即可
 
+## 图标
+
+自己画的，没走 AI 生图（图标要在 40 px 的桌面尺寸下还认得出来，生图容易糊字、错位）。
+
+- 构成：深蓝竖向渐变底（`#10254D` → `#2F6FED`）＋两张白色圆角文档卡（卡内三道浅蓝细条）＋中间琥珀色双向箭头，表达「两份信息互相同步」
+- 交付用分层资源（HarmonyOS 分层图标规范）：
+  - `AppScope\resources\base\media\background.png` 1024×1024 RGB（背景层，不透明）
+  - `AppScope\resources\base\media\foreground.png` 1024×1024 RGBA（前景层，透明，内容压在安全区内）
+  - `app_icon.png` 1024（合成图，给商店页和宣传用）、`startIcon.png` 216（启动页 / 应用列表）
+  - `entry\src\main\resources\base\media\` 下同名文件保持一致（entry 侧也引用）
+- 生成脚本：`phone\icon\make_icon.py`（主方案）；`make_icon_alt.py` 是「阿」字标备选，未采用
+- 产物与多尺寸对照：`phone\icon\build\`（`preview_sheet.png` 是 256/128/64/48 四种桌面尺寸的明暗底预览）
+- 上架用图：`dist\icon\aiinfo-icon-1024.png`、`dist\icon\aiinfo-icon-216.png`
+
+改图标只需改脚本里的 `CARD_W/H/R`、`LEFT_CX/RIGHT_CX/CY`、配色与箭头参数后重跑，再复制进上面两个 media 目录。
+
 ## 编译
 
 需要 DevEco Studio（SDK 里带 hvigor 6.x、node）。先在 `phone\local.properties` 里写一行指向本机 SDK：
@@ -72,7 +88,7 @@ $hw='D:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.js'
 1. DevEco Studio → Project Structure → Signing Configs，勾「Automatically generate signature」，
    用华为账号登录生成调试签名（或在 AGC 里建应用的正式 profile + p12 + cer）
 2. AGC 新建应用：包名 `com.shuyouliu.aiinfo`，名称「阿三信息」，分类选工具/效率
-3. 填必填项：应用图标、简介、隐私政策（说明只申请网络与相机权限、不采集资料上传）、
+3. 填必填项：应用图标（用 `dist\icon\aiinfo-icon-216.png`，AGC 要 216×216）、简介、隐私政策（说明只申请网络与相机权限、不采集资料上传）、
    内容分级问卷、联系方式
 4. 上传签名后的 `.hap`（或 `.app`），提审
 5. 首次上架后，这个包名就固定了，以后只改 versionCode/versionName
