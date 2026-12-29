@@ -565,6 +565,24 @@ static void AppendWholeProject(JsonValue& root, const JsonValue& phProj,
     JArr(root, L"projects").arr.push_back(copy);
 }
 
+// 同名副本会越堆越多，追加一个序号，别让两页都叫「xx（手机副本）」
+static std::wstring UniqueCopyName(const std::wstring& base, JsonValue& arr, const wchar_t* field)
+{
+    std::wstring cand = base + L"（手机副本）";
+    int n = 1;
+    while (true)
+    {
+        bool clash = false;
+        for (size_t i = 0; i < arr.arr.size(); ++i)
+        {
+            if (JStr(arr.arr[i], field) == cand) { clash = true; break; }
+        }
+        if (!clash) return cand;
+        ++n;
+        cand = base + L"（手机副本 " + std::to_wstring(n) + L"）";
+    }
+}
+
 static void ApplyChoice(JsonValue& root, const JsonValue& phoneRoot,
                         const SyncItem& it, const std::wstring& take)
 {
@@ -572,12 +590,13 @@ static void ApplyChoice(JsonValue& root, const JsonValue& phoneRoot,
 
     if (it.kind == L"proj")
     {
+        JsonValue& projs = JArr(root, L"projects");
         JsonValue* pc = MutableProject(root, it.pid);
         if (!pc)
         {
             if (!it.hasPhone) return;
             if (take == L"copy")
-                AppendWholeProject(root, it.phone, it.pid, it.pname + L"（手机副本）", L"-c");
+                AppendWholeProject(root, it.phone, it.pid, UniqueCopyName(it.pname, projs, L"name"), L"-c");
             else
                 AppendWholeProject(root, it.phone, it.pid, JStr(it.phone, L"name"), L"");
             return;
@@ -589,7 +608,8 @@ static void ApplyChoice(JsonValue& root, const JsonValue& phoneRoot,
         }
         else if (take == L"copy" && it.hasPhone)
         {
-            AppendWholeProject(root, it.phone, it.pid, JStr(it.phone, L"name") + L"（手机副本）", L"-c" + NewIdStamp());
+            AppendWholeProject(root, it.phone, it.pid, UniqueCopyName(JStr(it.phone, L"name"), projs, L"name"),
+                               L"-c" + NewIdStamp());
         }
         return;
     }
@@ -654,7 +674,7 @@ static void ApplyChoice(JsonValue& root, const JsonValue& phoneRoot,
         {
             JsonValue cp = it.phone;
             JSetStr(cp, L"id", gid + L"-c" + NewIdStamp());
-            JSetStr(cp, L"name", JStr(it.phone, L"name") + L"（手机副本）");
+            JSetStr(cp, L"name", UniqueCopyName(JStr(it.phone, L"name"), pages, L"name"));
             JSetNum(cp, L"updatedAt", (double)NowMs2());
             pages.arr.push_back(cp);
         }
