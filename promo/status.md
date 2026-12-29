@@ -450,3 +450,42 @@ CSDN 那篇是昨天额度满卡住的草稿，今天一次点通。知乎那篇
 
 1. Gitee：`gitee.com/shuyouliu/aiinfo/releases/new` → tag 选 `v3.2.0` → 正文贴 `dist\release-notes-3.2.0.md` → 附件传 `dist\AsanInfo-v3.2.0-win64.zip`
 2. GitHub：`github.com/shuyouliu/aiinfo/releases/new` → 同上（附件可选 `asanshell-win64.zip` 一起传）
+
+
+## 2026-12-29：v3.3.0 手机同步（HarmonyOS「阿三信息」1.0.0）
+
+### 这一版做了什么
+
+| 项 | 内容 |
+|---|---|
+| 电脑端 | `☰ → 手机同步（二维码）…`：二维码 `ASANINFO1\|http://<内网IP>:<端口>\|<token>`，端口 18523–18532 自选，关窗即停；只收内网来源 + 正确 token，其余 403 |
+| 比对 | 按条目：项目(id) / 页(id+名字+正文) / 快捷方式(名) / 账号(id+账号密码备注卖状态) / 公共快捷方式(名)，标 same / conflict / onlyPhone / onlyPc |
+| 选择 | 每条可选 用电脑的 / 用手机的 / 两份都留 / 跳过；默认不丢数据；copy 落成「默认（手机副本）」，重名自动「（手机副本 2）」；skip 由手机端还原，真不动 |
+| 备份 | 电脑 `data\backup\projects-<时间戳>.json`、手机 `files\backup\before-sync-<时间戳>.json`，各留 30 份 |
+| 多机 | 每台电脑各开各的码，手机轮流同步，能把多机差异收敛成一份 |
+| 手机端 | 仓库 `phone\`，包名 `com.shuyouliu.aiinfo`，三段界面（项目列表 / 页编辑 / 扫码同步），`hvigorw assembleHap` BUILD SUCCESSFUL，未签名 hap 177,904 B |
+
+### 实测（隔离副本，非用户真实数据）
+
+- `/ping` ok=true device=LAPTOP-… ver=3.3.0；错 token → 403
+- `/diff` 10 条，含 conflict 页、onlyPhone 页/账号/项目，分类正确
+- `/apply` applied=3，projects 2→3，账号并入，冲突页留原版 +（手机副本）；二次冲突落「（手机副本 2）」
+- 备份目录累计 4 份；主程序 555 KB（568,832 字节）
+
+### 已推送
+
+- 提交 `b5f8253`（主体 + phone 工程）、`d0f95aa`（同名副本编号）；tag `v3.3.0` 已推 gitee + github
+- Gitee `master`、GitHub `main` 均已到 `d0f95aa`
+
+### 交付物
+
+| 文件 | 说明 |
+|---|---|
+| `dist\AsanInfo-v3.3.0-win64.zip` | 406,746 B：AsanInfo.exe 568,832 / README 双份 / 手机端说明.md / tools\asancast\阿三投屏.exe 333,824 |
+| `dist\release-notes-3.3.0.md` | 建 Release 时直接贴 |
+| `promo\22-aiinfo-v330-mobile-sync.md` | 《555 KB 的 Windows 面板，我为什么又给它做了一个手机 App》，技术向、无外链 |
+
+### 仍卡在登录态
+
+- Gitee / GitHub Release 未建（tag 已在远端，只差网页上点「New release」+ 传 zip）
+- 手机端上架：需要在 DevEco 用华为账号生成签名（或 AGC 建 `com.shuyouliu.aiinfo` 应用拿正式 profile），本人操作；本仓库不带签名材料

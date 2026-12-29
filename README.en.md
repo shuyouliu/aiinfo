@@ -7,7 +7,7 @@
 ![cover](screenshots/cover.png)
 
 > A always-on-top floating note panel for your projects: URLs, credentials, deploy paths and JVM flags,
-> all one glance away. **A single 491 KB executable, hand-drawn with Win32 + Direct2D** —
+> all one glance away. **A single 555 KB executable, hand-drawn with Win32 + Direct2D** —
 > no Electron, no .NET, no WebView, no runtime DLLs.
 
 Left column lists your projects, right side is that project's notes. Look up a staging URL, copy a
@@ -16,10 +16,13 @@ When you don't need it, it collapses into a tiny pill that barely occupies scree
 
 ![demo](screenshots/demo.gif)
 
-- **491 KB single exe**, native Win32/Direct2D, zero dependencies, just double-click
+- **555 KB single exe**, native Win32/Direct2D, zero dependencies, just double-click
 - Autosaves as you type; every page keeps a revision history you can restore from
 - Always-on-top, click-through, light/dark theme, opacity, collapsed pill, run-at-login, tray icon
 - Per-project account vault: import/export, sold-status history, quick-exec into external tools
+- **Phone sync** (HarmonyOS app in `phone/`): scan the QR shown on the PC, merge item by item in both
+  directions, nothing is overwritten — conflicts can be kept as `name (phone copy)`, and both sides
+  snapshot their store before writing
 
 ## Why
 
@@ -27,13 +30,13 @@ I switch between a dozen projects a day, and each one carries a pile of URLs, ac
 deploy paths scattered across docs, chat logs and bookmarks. Jotting something down used to mean waiting
 for an Electron note app to boot, then hunting for its window among a few hundred MB of RSS.
 
-So I wrote my own: C++ straight against Win32 and Direct2D. The result compiles to a 491 KB exe — drop it
+So I wrote my own: C++ straight against Win32 and Direct2D. The result compiles to a 555 KB exe — drop it
 anywhere, double-click, done. The only goal: **one glance gives you the line you need, without breaking
 your flow**.
 
 ## Download
 
-**Option 1**: grab `AsanInfo-v3.2.0-win64.zip` from [Releases](https://github.com/shuyouliu/aiinfo/releases), unzip, run `AsanInfo.exe`.
+**Option 1**: grab `AsanInfo-v3.3.0-win64.zip` from [Releases](https://github.com/shuyouliu/aiinfo/releases), unzip, run `AsanInfo.exe`.
 
 **Option 2**: download the single exe directly —
 
@@ -144,7 +147,7 @@ with or without them installed.
 
 | | measured |
 |---|---|
-| Executable size | 491 KB (502,784 bytes), no DLL dependencies |
+| Executable size | 555 KB (568,832 bytes), no DLL dependencies |
 | Startup | ~0.5 s first run, under 0.2 s afterwards |
 | Memory | ~72 MB working set expanded (47 MB private), ~47 MB collapsed (30 MB private) |
 | With tools running | panel memory unchanged; AsanCast and asanshell are separate processes (~60–70 MB each) |
