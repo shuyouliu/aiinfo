@@ -5,7 +5,7 @@
 而是两边各自改动以后合到一起，谁的内容都不丢。
 
 - 包名：`com.shuyouliu.aiinfo`
-- 版本：1.0.2（versionCode 1000002）
+- 版本：1.0.3（versionCode 1000003）
 - 设备：phone（HarmonyOS 5.0+）
 - 权限：INTERNET、GET_NETWORK_INFO、CAMERA（只为扫那个配对码）
 - 不联网到任何服务器，不注册账号，不埋点；同步只走同一局域网
